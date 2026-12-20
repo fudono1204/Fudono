@@ -1,0 +1,841 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>文殿 — デジタルアーカイブ</title>
+  <!-- PDF.js (ブラウザ内でPDFを描画するライブラリ) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <style>
+    :root {
+      --bg-color: #1f1d1a;
+      --panel-bg: rgba(28, 26, 23, 0.86);
+      --panel-border: rgba(212, 195, 163, 0.25);
+      --text-main: #f3ede2;
+      --text-muted: #b8ae9c;
+      --accent: #b88b4a;
+      --accent-hover: #cfa05b;
+      --overlay-opacity: 0.55;
+      --bg-blur: 0px;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif;
+      color: var(--text-main);
+      background-color: var(--bg-color);
+      overflow-x: hidden;
+    }
+
+    /* 背景画像レイヤー */
+    #bg-layer {
+      position: fixed;
+      inset: 0;
+      background-size: cover;
+      background-position: center;
+      background-repeat: no-repeat;
+      filter: blur(var(--bg-blur));
+      z-index: -2;
+      transition: background-image 0.3s ease;
+    }
+    #bg-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(20, 18, 15, var(--overlay-opacity));
+      z-index: -1;
+    }
+
+    /* ヘッダー（NDLデジコレ風の落ち着いた帯） */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 20px;
+      background: var(--panel-bg);
+      border-bottom: 1px solid var(--panel-border);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+    }
+
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+      cursor: pointer;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 1.5rem;
+      letter-spacing: 0.2em;
+      font-weight: 600;
+      color: var(--text-main);
+    }
+    .brand span {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      letter-spacing: 0.12em;
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
+    }
+
+    .header-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    button, .btn-label {
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
+      font-size: 0.85rem;
+      padding: 8px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--panel-border);
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text-main);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.15s, border-color 0.15s;
+      white-space: nowrap;
+    }
+    button:hover, .btn-label:hover {
+      background: rgba(255, 255, 255, 0.14);
+      border-color: var(--accent);
+    }
+    button.primary, .btn-label.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #1a1610;
+      font-weight: 600;
+    }
+    button.primary:hover, .btn-label.primary:hover {
+      background: var(--accent-hover);
+    }
+    button:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+
+    /* 書架（一覧画面） */
+    main {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 24px 20px 60px;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 24px;
+      padding: 14px 18px;
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      border-radius: 10px;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+
+    .search-box {
+      flex: 1;
+      min-width: 220px;
+      display: flex;
+      gap: 8px;
+    }
+    .search-box input {
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--panel-border);
+      background: rgba(0, 0, 0, 0.35);
+      color: var(--text-main);
+      font-size: 0.92rem;
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
+    }
+    .search-box input::placeholder {
+      color: var(--text-muted);
+    }
+
+    .shelf-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+      gap: 20px;
+    }
+
+    .book-card {
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      border-radius: 8px;
+      overflow: hidden;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      transition: transform 0.15s, border-color 0.15s;
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+    }
+    .book-card:hover {
+      transform: translateY(-3px);
+      border-color: var(--accent);
+    }
+
+    .book-cover {
+      aspect-ratio: 3 / 4;
+      background: #2c2822;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      border-bottom: 1px solid var(--panel-border);
+      color: var(--text-muted);
+      font-size: 0.85rem;
+    }
+    .book-cover canvas {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .book-meta {
+      padding: 12px;
+    }
+    .book-title {
+      font-size: 0.95rem;
+      line-height: 1.4;
+      margin: 0 0 6px;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .book-sub {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 60px 20px;
+      background: var(--panel-bg);
+      border: 1px dashed var(--panel-border);
+      border-radius: 12px;
+      color: var(--text-muted);
+    }
+    .empty-state h2 {
+      color: var(--text-main);
+      margin-top: 0;
+      font-weight: 500;
+      letter-spacing: 0.1em;
+    }
+
+    /* ビューワー画面 */
+    #viewer-screen {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      background: #141311;
+      flex-direction: column;
+    }
+    #viewer-screen.active {
+      display: flex;
+    }
+
+    .viewer-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 10px 16px;
+      background: rgba(24, 22, 19, 0.96);
+      border-bottom: 1px solid var(--panel-border);
+    }
+    .viewer-title {
+      font-size: 1rem;
+      margin: 0;
+      max-width: 340px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .viewer-controls {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .viewer-stage {
+      flex: 1;
+      overflow: auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      gap: 6px;
+      -webkit-overflow-scrolling: touch;
+    }
+    .viewer-stage canvas {
+      background: #fff;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.65);
+      max-height: 100%;
+      width: auto;
+      height: auto;
+    }
+
+    .viewer-footer {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding: 10px 16px;
+      background: rgba(24, 22, 19, 0.96);
+      border-top: 1px solid var(--panel-border);
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
+    }
+    .viewer-footer input[type="range"] {
+      width: min(320px, 45vw);
+      accent-color: var(--accent);
+    }
+    .page-indicator {
+      font-size: 0.85rem;
+      color: var(--text-muted);
+      min-width: 84px;
+      text-align: center;
+    }
+
+    /* 設定モーダル */
+    .modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: rgba(0, 0, 0, 0.65);
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-backdrop.active {
+      display: flex;
+    }
+    .modal {
+      width: 100%;
+      max-width: 480px;
+      background: #23201c;
+      border: 1px solid var(--panel-border);
+      border-radius: 12px;
+      padding: 20px;
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
+      max-height: 90vh;
+      overflow-y: auto;
+    }
+    .modal h2 {
+      margin: 0 0 16px;
+      font-family: "Hiragino Mincho ProN", "Yu Mincho", serif;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+    }
+    .setting-group {
+      margin-bottom: 18px;
+    }
+    .setting-group label {
+      display: block;
+      font-size: 0.85rem;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+    }
+    .preset-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .preset-btn {
+      padding: 10px 6px;
+      font-size: 0.8rem;
+      justify-content: center;
+    }
+    .range-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .range-row input[type="range"] {
+      flex: 1;
+      accent-color: var(--accent);
+    }
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 20px;
+    }
+
+    input[type="file"].hidden {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 背景レイヤー -->
+  <div id="bg-layer"></div>
+  <div id="bg-overlay"></div>
+
+  <!-- ヘッダー -->
+  <header>
+    <div class="brand" id="go-home">
+      <h1>文殿</h1>
+      <span>デジタル書庫</span>
+    </div>
+    <div class="header-actions">
+      <label class="btn-label primary" for="pdf-upload">＋ PDFを追加</label>
+      <input type="file" id="pdf-upload" class="hidden" accept="application/pdf" multiple />
+      <button id="open-settings">⚙ 設定</button>
+    </div>
+  </header>
+
+  <!-- 書架画面 -->
+  <main id="shelf-screen">
+    <div class="toolbar">
+      <div class="search-box">
+        <input type="text" id="search-input" placeholder="書名で絞り込み..." />
+      </div>
+      <div style="font-size: 0.82rem; color: var(--text-muted); font-family: -apple-system, sans-serif;" id="book-count">
+        蔵書 0 冊
+      </div>
+    </div>
+
+    <div id="shelf-grid" class="shelf-grid"></div>
+
+    <div id="empty-state" class="empty-state">
+      <h2>書架は空です</h2>
+      <p style="font-family: -apple-system, sans-serif; font-size: 0.9rem; line-height: 1.7;">
+        右上の「＋ PDFを追加」からiPad内のPDFを選ぶと、ここに並びます。<br />
+        クリック（タップ）で見開き閲覧できます。
+      </p>
+      <label class="btn-label primary" for="pdf-upload" style="margin-top: 8px;">PDFを選択して追加</label>
+    </div>
+  </main>
+
+  <!-- PDFビューワー画面 -->
+  <section id="viewer-screen">
+    <div class="viewer-header">
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <button id="close-viewer">← 書架へ</button>
+        <h2 class="viewer-title" id="viewer-title">書名</h2>
+      </div>
+      <div class="viewer-controls">
+        <button id="toggle-spread">見開き</button>
+        <button id="toggle-dir">右開き</button>
+        <button id="zoom-out">−</button>
+        <span id="zoom-level" style="font-size: 0.82rem; min-width: 44px; text-align: center; font-family: -apple-system, sans-serif;">100%</span>
+        <button id="zoom-in">＋</button>
+      </div>
+    </div>
+
+    <div class="viewer-stage" id="viewer-stage">
+      <canvas id="canvas-left"></canvas>
+      <canvas id="canvas-right"></canvas>
+    </div>
+
+    <div class="viewer-footer">
+      <button id="prev-page">前へ</button>
+      <input type="range" id="page-slider" min="1" max="1" value="1" />
+      <span class="page-indicator" id="page-indicator">1 / 1</span>
+      <button id="next-page">次へ</button>
+    </div>
+  </section>
+
+  <!-- 設定モーダル（背景画像など） -->
+  <div class="modal-backdrop" id="settings-modal">
+    <div class="modal">
+      <h2>文殿の設定</h2>
+
+      <div class="setting-group">
+        <label>背景画像を変更（iPadの写真から選択）</label>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <label class="btn-label primary" for="bg-upload">画像を選ぶ</label>
+          <input type="file" id="bg-upload" class="hidden" accept="image/*" />
+          <button id="bg-clear">背景画像を解除</button>
+        </div>
+      </div>
+
+      <div class="setting-group">
+        <label>プリセット背景（色調）</label>
+        <div class="preset-grid">
+          <button class="preset-btn" data-bg="#1f1d1a">墨（標準）</button>
+          <button class="preset-btn" data-bg="#2c241b">古書・茶</button>
+          <button class="preset-btn" data-bg="#1b2420">深緑・書斎</button>
+        </div>
+      </div>
+
+      <div class="setting-group">
+        <label>背景の暗さ（文字の読みやすさ調整）</label>
+        <div class="range-row">
+          <input type="range" id="overlay-range" min="0" max="0.9" step="0.05" value="0.55" />
+          <span id="overlay-val">55%</span>
+        </div>
+      </div>
+
+      <div class="setting-group">
+        <label>背景のぼかし</label>
+        <div class="range-row">
+          <input type="range" id="blur-range" min="0" max="16" step="1" value="0" />
+          <span id="blur-val">0px</span>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button id="close-settings" class="primary">閉じる</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // ★ カスタマイズ設定エリア（使いながらここを書き換えられます）
+    // =========================================================================
+    const CONFIG = {
+      siteTitle: "文殿",
+      defaultSpreadMode: true,      // true: 見開き表示, false: 単ページ表示
+      defaultRightToLeft: true,     // true: 右開き（和書・縦書き向け）, false: 左開き（洋書向け）
+      // ▼ 将来 Googleドライブ連携 を足すときにここに記入します
+      googleDrive: {
+        enabled: false,
+        apiKey: "",
+        clientId: "",
+        folderId: ""
+      }
+    };
+
+    // PDF.js のワーカー設定
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+    // =========================================================================
+    // 状態管理
+    // =========================================================================
+    const state = {
+      books: [],          // { id, title, pdfDoc, numPages, addedAt, size }
+      currentBook: null,
+      currentPage: 1,
+      spreadMode: CONFIG.defaultSpreadMode,
+      rightToLeft: CONFIG.defaultRightToLeft,
+      zoom: 1.0,
+      renderTaskId: 0
+    };
+
+    // =========================================================================
+    // 要素参照
+    // =========================================================================
+    const els = {
+      bgLayer: document.getElementById("bg-layer"),
+      shelfGrid: document.getElementById("shelf-grid"),
+      emptyState: document.getElementById("empty-state"),
+      bookCount: document.getElementById("book-count"),
+      searchInput: document.getElementById("search-input"),
+      pdfUpload: document.getElementById("pdf-upload"),
+      viewerScreen: document.getElementById("viewer-screen"),
+      viewerTitle: document.getElementById("viewer-title"),
+      canvasLeft: document.getElementById("canvas-left"),
+      canvasRight: document.getElementById("canvas-right"),
+      pageSlider: document.getElementById("page-slider"),
+      pageIndicator: document.getElementById("page-indicator"),
+      prevPage: document.getElementById("prev-page"),
+      nextPage: document.getElementById("next-page"),
+      toggleSpread: document.getElementById("toggle-spread"),
+      toggleDir: document.getElementById("toggle-dir"),
+      zoomIn: document.getElementById("zoom-in"),
+      zoomOut: document.getElementById("zoom-out"),
+      zoomLevel: document.getElementById("zoom-level"),
+      closeViewer: document.getElementById("close-viewer"),
+      settingsModal: document.getElementById("settings-modal"),
+      openSettings: document.getElementById("open-settings"),
+      closeSettings: document.getElementById("close-settings"),
+      bgUpload: document.getElementById("bg-upload"),
+      bgClear: document.getElementById("bg-clear"),
+      overlayRange: document.getElementById("overlay-range"),
+      overlayVal: document.getElementById("overlay-val"),
+      blurRange: document.getElementById("blur-range"),
+      blurVal: document.getElementById("blur-val")
+    };
+
+    // =========================================================================
+    // 背景・設定の保存と復元（localStorage）
+    // =========================================================================
+    function loadSettings() {
+      const savedBg = localStorage.getItem("fumidono_bg_image");
+      const savedColor = localStorage.getItem("fumidono_bg_color");
+      const savedOverlay = localStorage.getItem("fumidono_overlay");
+      const savedBlur = localStorage.getItem("fumidono_blur");
+
+      if (savedColor) {
+        document.documentElement.style.setProperty("--bg-color", savedColor);
+      }
+      if (savedBg) {
+        els.bgLayer.style.backgroundImage = `url(${savedBg})`;
+      }
+      if (savedOverlay !== null) {
+        document.documentElement.style.setProperty("--overlay-opacity", savedOverlay);
+        els.overlayRange.value = savedOverlay;
+        els.overlayVal.textContent = `${Math.round(savedOverlay * 100)}%`;
+      }
+      if (savedBlur !== null) {
+        document.documentElement.style.setProperty("--bg-blur", `${savedBlur}px`);
+        els.blurRange.value = savedBlur;
+        els.blurVal.textContent = `${savedBlur}px`;
+      }
+    }
+
+    els.openSettings.addEventListener("click", () => els.settingsModal.classList.add("active"));
+    els.closeSettings.addEventListener("click", () => els.settingsModal.classList.remove("active"));
+    els.settingsModal.addEventListener("click", (e) => {
+      if (e.target === els.settingsModal) els.settingsModal.classList.remove("active");
+    });
+
+    els.bgUpload.addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = reader.result;
+        els.bgLayer.style.backgroundImage = `url(${dataUrl})`;
+        try {
+          localStorage.setItem("fumidono_bg_image", dataUrl);
+        } catch (err) {
+          alert("画像が大きいため一時表示のみ行いました（保存する場合は小さめの画像をお選びください）。");
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+
+    els.bgClear.addEventListener("click", () => {
+      els.bgLayer.style.backgroundImage = "none";
+      localStorage.removeItem("fumidono_bg_image");
+    });
+
+    document.querySelectorAll(".preset-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const color = btn.dataset.bg;
+        document.documentElement.style.setProperty("--bg-color", color);
+        localStorage.setItem("fumidono_bg_color", color);
+      });
+    });
+
+    els.overlayRange.addEventListener("input", () => {
+      const val = els.overlayRange.value;
+      document.documentElement.style.setProperty("--overlay-opacity", val);
+      els.overlayVal.textContent = `${Math.round(val * 100)}%`;
+      localStorage.setItem("fumidono_overlay", val);
+    });
+
+    els.blurRange.addEventListener("input", () => {
+      const val = els.blurRange.value;
+      document.documentElement.style.setProperty("--bg-blur", `${val}px`);
+      els.blurVal.textContent = `${val}px`;
+      localStorage.setItem("fumidono_blur", val);
+    });
+
+    // =========================================================================
+    // PDF追加と書架の描画
+    // =========================================================================
+    els.pdfUpload.addEventListener("change", async (e) => {
+      const files = Array.from(e.target.files || []);
+      for (const file of files) {
+        try {
+          const buffer = await file.arrayBuffer();
+          const pdfDoc = await pdfjsLib.getDocument({ data: buffer }).promise;
+          const title = file.name.replace(/\.pdf$/i, "");
+          state.books.unshift({
+            id: crypto.randomUUID(),
+            title,
+            pdfDoc,
+            numPages: pdfDoc.numPages,
+            size: (file.size / 1024 / 1024).toFixed(1) + " MB"
+          });
+        } catch (err) {
+          alert(`「${file.name}」の読み込みに失敗しました。`);
+          console.error(err);
+        }
+      }
+      els.pdfUpload.value = "";
+      renderShelf();
+    });
+
+    els.searchInput.addEventListener("input", renderShelf);
+
+    async function renderShelf() {
+      const query = els.searchInput.value.trim().toLowerCase();
+      const filtered = state.books.filter((b) => b.title.toLowerCase().includes(query));
+
+      els.bookCount.textContent = `蔵書 ${filtered.length} 冊`;
+      els.shelfGrid.innerHTML = "";
+      els.emptyState.style.display = state.books.length === 0 ? "block" : "none";
+
+      for (const book of filtered) {
+        const card = document.createElement("div");
+        card.className = "book-card";
+        card.innerHTML = `
+          <div class="book-cover"><span>読込中...</span></div>
+          <div class="book-meta">
+            <h3 class="book-title"></h3>
+            <div class="book-sub">${book.numPages} ページ / ${book.size}</div>
+          </div>
+        `;
+        card.querySelector(".book-title").textContent = book.title;
+        card.addEventListener("click", () => openViewer(book));
+        els.shelfGrid.appendChild(card);
+
+        // 表紙（1ページ目）のサムネイルを描画
+        const coverDiv = card.querySelector(".book-cover");
+        try {
+          const page = await book.pdfDoc.getPage(1);
+          const viewport = page.getViewport({ scale: 0.45 });
+          const canvas = document.createElement("canvas");
+          canvas.width = viewport.width;
+          canvas.height = viewport.height;
+          await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
+          coverDiv.innerHTML = "";
+          coverDiv.appendChild(canvas);
+        } catch {
+          coverDiv.innerHTML = "<span>表紙なし</span>";
+        }
+      }
+    }
+
+    // =========================================================================
+    // PDFビューワー（見開き・右開き対応）
+    // =========================================================================
+    function openViewer(book) {
+      state.currentBook = book;
+      state.currentPage = 1;
+      state.zoom = 1.0;
+      els.viewerTitle.textContent = book.title;
+      els.pageSlider.max = book.numPages;
+      els.pageSlider.value = 1;
+      updateViewerButtons();
+      els.viewerScreen.classList.add("active");
+      renderCurrentPages();
+    }
+
+    els.closeViewer.addEventListener("click", () => {
+      els.viewerScreen.classList.remove("active");
+      state.currentBook = null;
+    });
+
+    function updateViewerButtons() {
+      els.toggleSpread.textContent = state.spreadMode ? "見開き" : "単ページ";
+      els.toggleDir.textContent = state.rightToLeft ? "右開き" : "左開き";
+      els.zoomLevel.textContent = `${Math.round(state.zoom * 100)}%`;
+    }
+
+    els.toggleSpread.addEventListener("click", () => {
+      state.spreadMode = !state.spreadMode;
+      updateViewerButtons();
+      renderCurrentPages();
+    });
+
+    els.toggleDir.addEventListener("click", () => {
+      state.rightToLeft = !state.rightToLeft;
+      updateViewerButtons();
+      renderCurrentPages();
+    });
+
+    els.zoomIn.addEventListener("click", () => {
+      state.zoom = Math.min(2.5, +(state.zoom + 0.2).toFixed(2));
+      updateViewerButtons();
+      renderCurrentPages();
+    });
+
+    els.zoomOut.addEventListener("click", () => {
+      state.zoom = Math.max(0.5, +(state.zoom - 0.2).toFixed(2));
+      updateViewerButtons();
+      renderCurrentPages();
+    });
+
+    els.prevPage.addEventListener("click", () => stepPage(-1));
+    els.nextPage.addEventListener("click", () => stepPage(1));
+
+    function stepPage(delta) {
+      if (!state.currentBook) return;
+      const step = state.spreadMode ? 2 : 1;
+      const target = Math.max(1, Math.min(state.currentBook.numPages, state.currentPage + delta * step));
+      if (target !== state.currentPage) {
+        state.currentPage = target;
+        renderCurrentPages();
+      }
+    }
+
+    els.pageSlider.addEventListener("input", () => {
+      state.currentPage = Number(els.pageSlider.value);
+      renderCurrentPages();
+    });
+
+    async function renderPageToCanvas(pageNum, canvas) {
+      if (!state.currentBook || pageNum < 1 || pageNum > state.currentBook.numPages) {
+        canvas.style.display = "none";
+        return;
+      }
+      const page = await state.currentBook.pdfDoc.getPage(pageNum);
+      const baseScale = Math.min(window.innerWidth < 768 ? 1.1 : 1.35, 1.5);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const viewport = page.getViewport({ scale: baseScale * state.zoom * dpr });
+
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      canvas.style.display = "block";
+      canvas.style.maxWidth = state.spreadMode ? "48%" : "96%";
+
+      await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
+    }
+
+    async function renderCurrentPages() {
+      if (!state.currentBook) return;
+      const taskId = ++state.renderTaskId;
+
+      const p1 = state.currentPage;
+      const p2 = state.spreadMode && p1 + 1 <= state.currentBook.numPages ? p1 + 1 : null;
+
+      els.pageSlider.value = p1;
+      els.pageIndicator.textContent = p2
+        ? `${p1}-${p2} / ${state.currentBook.numPages}`
+        : `${p1} / ${state.currentBook.numPages}`;
+
+      els.prevPage.disabled = p1 <= 1;
+      els.nextPage.disabled = (p2 || p1) >= state.currentBook.numPages;
+
+      if (!state.spreadMode) {
+        els.canvasRight.style.display = "none";
+        await renderPageToCanvas(p1, els.canvasLeft);
+      } else if (state.rightToLeft) {
+        // 右開き：若いページが右、次のページが左
+        await renderPageToCanvas(p2, els.canvasLeft);
+        if (taskId === state.renderTaskId) await renderPageToCanvas(p1, els.canvasRight);
+      } else {
+        // 左開き：若いページが左、次のページが右
+        await renderPageToCanvas(p1, els.canvasLeft);
+        if (taskId === state.renderTaskId) await renderPageToCanvas(p2, els.canvasRight);
+      }
+    }
+
+    // 初期化
+    loadSettings();
+    updateViewerButtons();
+    renderShelf();
+  </script>
+</body>
+</html>
