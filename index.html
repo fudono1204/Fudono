@@ -9,7 +9,7 @@
   <style>
     :root {
       --bg-color: #1f1d1a; --panel-bg: rgba(28, 26, 23, 0.88); --panel-border: rgba(212, 195, 163, 0.25);
-      --text-main: #f3ede2; --text-muted: #b8ae9c; --accent: #b88b4a; --accent-hover: #cfa05b;
+      --text-main: #f3ede2; --text-muted: #b8ae9c; --accent: #b88b4a;
       --overlay-opacity: 0.55; --bg-blur: 0px;
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -51,7 +51,7 @@
       flex: 1; min-width: 160px; padding: 9px 12px; border-radius: 6px;
       border: 1px solid var(--panel-border); background: rgba(0,0,0,0.35); color: var(--text-main);
     }
-    .status-line { font-size: 0.82rem; color: var(--text-muted); font-family: -apple-system, sans-serif; margin-bottom: 14px; min-height: 1.2em; }
+    .status-line { font-size: 0.82rem; color: #f0d098; font-family: -apple-system, sans-serif; margin-bottom: 14px; min-height: 1.4em; word-break: break-all; }
     #search-results { display: none; margin-bottom: 24px; background: var(--panel-bg); border: 1px solid var(--panel-border); border-radius: 10px; overflow: hidden; font-family: -apple-system, sans-serif; }
     #search-results.active { display: block; }
     .results-header { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--panel-border); font-size: 0.88rem; color: var(--text-muted); gap: 8px; flex-wrap: wrap; }
@@ -182,9 +182,16 @@
       renderTaskId: 0, syncing: false, indexing: false, batchMode: null, batchCancel: false
     };
     const $ = (id) => document.getElementById(id);
+    const setStatus = (msg) => { $("status-line").textContent = msg; };
 
-    function openPdfDocument(buffer) {
-      return pdfjsLib.getDocument({ data: buffer.slice(0), ...PDF_DOC_OPTS }).promise;
+    async function openPdfDocumentWithFallback(buffer) {
+      const copy = buffer.slice(0);
+      try {
+        return await pdfjsLib.getDocument({ data: copy, ...PDF_DOC_OPTS }).promise;
+      } catch (err) {
+        setStatus(`CMap読込失敗のため基本モードで再試行: ${err?.message || err}`);
+        return await pdfjsLib.getDocument({ data: buffer.slice(0), disableAutoFetch: true }).promise;
+      }
     }
 
     function openDB() {
@@ -200,7 +207,13 @@
       });
     }
     async function dbPut(store, val) {
-      try { const db = await openDB(); await new Promise((r, j) => { const tx = db.transaction(store, "readwrite"); tx.objectStore(store).put(val); tx.oncomplete = r; tx.onerror = () => j(tx.error); }); } catch {}
+      const db = await openDB();
+      await new Promise((r, j) => {
+        const tx = db.transaction(store, "readwrite");
+        tx.objectStore(store).put(val);
+        tx.oncomplete = r;
+        tx.onerror = () => j(tx.error);
+      });
     }
     async function dbAll(store) {
       try { const db = await openDB(); return await new Promise((r) => { const q = db.transaction(store, "readonly").objectStore(store).getAll(); q.onsuccess = () => r(q.result || []); q.onerror = () => r([]); }); } catch { return []; }
@@ -209,32 +222,28 @@
       try { const db = await openDB(); return await new Promise((r) => { const q = db.transaction("texts", "readonly").objectStore("texts").get(cacheKey); q.onsuccess = () => r(q.result || null); q.onerror = () => r(null); }); } catch { return null; }
     }
     async function dbClearAll() {
-      try { const db = await openDB(); const tx = db.transaction(["shelf", "texts"], "readwrite"); tx.objectStore("shelf").clear(); tx.objectStore("texts").clear(); } catch {}
+      const db = await openDB();
+      await new Promise((r, j) => {
+        const tx = db.transaction(["shelf", "texts"], "readwrite");
+        tx.objectStore("shelf").clear();
+        tx.objectStore("texts").clear();
+        tx.oncomplete = r;
+        tx.onerror = () => j(tx.error);
+      });
     }
 
     function updateBatchButtons() {
       const idxBtn = $("index-all");
       const reidxBtn = $("reindex-all");
       const empty = state.books.length === 0;
-
       idxBtn.classList.remove("danger");
       reidxBtn.classList.remove("danger");
-
       if (state.batchMode === "index") {
-        idxBtn.textContent = "停止";
-        idxBtn.classList.add("danger");
-        idxBtn.disabled = false;
-        reidxBtn.disabled = true;
+        idxBtn.textContent = "停止"; idxBtn.classList.add("danger"); idxBtn.disabled = false; reidxBtn.disabled = true;
       } else if (state.batchMode === "reindex") {
-        reidxBtn.textContent = "停止";
-        reidxBtn.classList.add("danger");
-        reidxBtn.disabled = false;
-        idxBtn.disabled = true;
+        reidxBtn.textContent = "停止"; reidxBtn.classList.add("danger"); reidxBtn.disabled = false; idxBtn.disabled = true;
       } else {
-        idxBtn.textContent = "一斉索引化";
-        reidxBtn.textContent = "一斉再索引";
-        idxBtn.disabled = empty;
-        reidxBtn.disabled = empty;
+        idxBtn.textContent = "一斉索引化"; reidxBtn.textContent = "一斉再索引"; idxBtn.disabled = empty; reidxBtn.disabled = empty;
       }
     }
 
@@ -266,7 +275,7 @@
       await dbClearAll();
       state.books = [];
       renderShelf();
-      alert("削除しました。");
+      setStatus("キャッシュを削除しました。");
     };
     $("open-settings").onclick = () => $("settings-modal").classList.add("active");
     $("close-settings").onclick = () => $("settings-modal").classList.remove("active");
@@ -278,11 +287,11 @@
 
     function connectDrive() {
       if (!CONFIG.googleDrive.clientId) { $("settings-modal").classList.add("active"); return; }
-      if (!window.google?.accounts?.oauth2) { alert("認証スクリプト読込中です。"); return; }
+      if (!window.google?.accounts?.oauth2) { setStatus("認証スクリプト読込中です。"); return; }
       state.tokenClient = google.accounts.oauth2.initTokenClient({
         client_id: CONFIG.googleDrive.clientId, scope: CONFIG.googleDrive.scope,
         callback: async (resp) => {
-          if (resp.error) { alert("認証失敗: " + resp.error); return; }
+          if (resp.error) { setStatus("認証失敗: " + resp.error); return; }
           state.accessToken = resp.access_token;
           state.tokenExpiresAt = Date.now() + (Number(resp.expires_in || 3600) * 1000);
           localStorage.setItem("fumidono_drive_token", state.accessToken);
@@ -301,7 +310,7 @@
       if (state.syncing) return;
       state.syncing = true;
       try {
-        $("status-line").textContent = "Googleドライブ一覧を同期中...";
+        setStatus("Googleドライブ一覧を同期中...");
         const q = ["mimeType = 'application/pdf'", "trashed = false"];
         if (CONFIG.googleDrive.folderId) q.push(`'${CONFIG.googleDrive.folderId}' in parents`);
         const url = new URL("https://www.googleapis.com/drive/v3/files");
@@ -312,7 +321,7 @@
         if (!res.ok) {
           localStorage.removeItem("fumidono_drive_token");
           state.accessToken = null;
-          $("status-line").textContent = "認証期限切れです。もう一度「ドライブ同期」を押してください。";
+          setStatus(`同期エラー (HTTP ${res.status})。再同期してください。`);
           return;
         }
         const files = (await res.json()).files || [];
@@ -321,7 +330,7 @@
           const m = {
             id: f.id, title: f.name.replace(/\.pdf$/i, ""), source: "drive",
             modifiedTime: f.modifiedTime || "0", sizeBytes: Number(f.size || 0),
-            pdfDoc: null, buffer: null, numPages: 0, pagesText: null, indexed: false, charCount: 0
+            pdfDoc: null, buffer: null, numPages: 0, pagesText: null, indexed: false, charCount: 0, errMsg: ""
           };
           const cached = await dbGetText(`${m.source}:${m.id}:${m.modifiedTime}`);
           if (cached && Array.isArray(cached.pagesText)) {
@@ -334,7 +343,9 @@
         }
         state.books = metas;
         renderShelf();
-        $("status-line").textContent = `書架を保存しました（${metas.length} 冊）。「一斉索引化」または「一斉再索引」を押してください。`;
+        setStatus(`同期完了（${metas.length} 冊）。`);
+      } catch (e) {
+        setStatus(`同期例外: ${e?.message || e}`);
       } finally {
         state.syncing = false;
       }
@@ -343,7 +354,7 @@
     async function ensurePdfLoaded(book) {
       if (book.pdfDoc) return book.pdfDoc;
       if (book.buffer) {
-        book.pdfDoc = await openPdfDocument(book.buffer);
+        book.pdfDoc = await openPdfDocumentWithFallback(book.buffer);
         book.numPages = book.pdfDoc.numPages;
         return book.pdfDoc;
       }
@@ -352,15 +363,15 @@
           connectDrive();
           throw new Error("auth required");
         }
-        $("status-line").textContent = `PDFを取得中：${book.title}...`;
+        setStatus(`PDF取得中: ${book.title}`);
         const dl = await fetch(`https://www.googleapis.com/drive/v3/files/${book.id}?alt=media`, {
           headers: { Authorization: `Bearer ${state.accessToken}` }
         });
-        if (!dl.ok) throw new Error("download failed");
+        if (!dl.ok) throw new Error(`HTTP ${dl.status}`);
         const buffer = await dl.arrayBuffer();
-        book.pdfDoc = await openPdfDocument(buffer);
+        book.pdfDoc = await openPdfDocumentWithFallback(buffer);
         book.numPages = book.pdfDoc.numPages;
-        $("status-line").textContent = "";
+        setStatus("");
         return book.pdfDoc;
       }
       throw new Error("no buffer");
@@ -369,11 +380,11 @@
     $("pdf-upload").onchange = async (e) => {
       for (const f of Array.from(e.target.files || [])) {
         const buffer = await f.arrayBuffer();
-        const pdfDoc = await openPdfDocument(buffer);
+        const pdfDoc = await openPdfDocumentWithFallback(buffer);
         const meta = {
           id: "local:" + f.name + ":" + f.size, title: f.name.replace(/\.pdf$/i, ""),
           source: "local", modifiedTime: String(f.lastModified || 0), sizeBytes: f.size,
-          buffer, pdfDoc, numPages: pdfDoc.numPages, pagesText: null, indexed: false, charCount: 0
+          buffer, pdfDoc, numPages: pdfDoc.numPages, pagesText: null, indexed: false, charCount: 0, errMsg: ""
         };
         state.books = state.books.filter((x) => x.id !== meta.id);
         state.books.unshift(meta);
@@ -404,31 +415,31 @@
             return { ok: true, skipped: true };
           }
         } else {
-          book.indexed = false;
-          book.pagesText = null;
-          book.charCount = 0;
+          book.indexed = false; book.pagesText = null; book.charCount = 0; book.errMsg = "";
         }
 
         if (book.pdfDoc) {
           tempDoc = book.pdfDoc;
         } else if (book.buffer) {
-          tempDoc = await openPdfDocument(book.buffer);
+          tempDoc = await openPdfDocumentWithFallback(book.buffer);
           shouldDestroy = true;
         } else if (book.source === "drive") {
           if (!state.accessToken || Date.now() >= state.tokenExpiresAt - 60000) {
-            $("status-line").textContent = "認証期限切れです。「ドライブ同期」で再認証してください。";
+            book.errMsg = "認証切れ";
+            setStatus(`${prefix}認証期限切れです。「ドライブ同期」で再認証してください。`);
             return { ok: false, reason: "auth" };
           }
-          $("status-line").textContent = `${prefix}DL中: ${book.title}...`;
+          setStatus(`${prefix}DL中: ${book.title}...`);
           const dl = await fetch(`https://www.googleapis.com/drive/v3/files/${book.id}?alt=media`, {
             headers: { Authorization: `Bearer ${state.accessToken}` }
           });
           if (!dl.ok) {
-            $("status-line").textContent = `${prefix}DL失敗: ${book.title}`;
+            book.errMsg = `DL失敗(${dl.status})`;
+            setStatus(`${prefix}DL失敗 (HTTP ${dl.status}): ${book.title}`);
             return { ok: false, reason: "download" };
           }
           const buffer = await dl.arrayBuffer();
-          tempDoc = await openPdfDocument(buffer);
+          tempDoc = await openPdfDocumentWithFallback(buffer);
           shouldDestroy = true;
         } else {
           return { ok: false, reason: "no_source" };
@@ -437,9 +448,10 @@
         const total = tempDoc.numPages;
         book.numPages = total;
         const texts = [];
+        let pageErrs = 0;
         for (let p = 1; p <= total; p++) {
           if (state.batchCancel) {
-            $("status-line").textContent = `${prefix}中断しました: ${book.title}`;
+            setStatus(`${prefix}中断: ${book.title}`);
             return { ok: false, reason: "cancelled" };
           }
           try {
@@ -453,23 +465,28 @@
             texts.push(out.trim());
             try { page.cleanup(); } catch {}
           } catch {
+            pageErrs++;
             texts.push("");
           }
           if (p % 10 === 0 || p === total) {
-            $("status-line").textContent = `${prefix}${force ? "再抽出中" : "抽出中"}: ${book.title} (${p}/${total})`;
+            setStatus(`${prefix}抽出中: ${book.title} (${p}/${total})`);
           }
         }
         book.pagesText = texts;
         book.indexed = true;
         book.charCount = texts.reduce((sum, t) => sum + (t ? t.length : 0), 0);
+        book.errMsg = pageErrs ? `頁エラー${pageErrs}` : "";
         await dbPut("texts", { cacheKey, pagesText: texts, savedAt: Date.now() });
         if (!silentRender) {
-          $("status-line").textContent = book.charCount > 0
-            ? `${force ? "再索引化完了" : "索引化完了"}：${book.title}（${book.charCount} 文字）`
-            : `索引化完了（文字層なし／画像PDFの可能性）：${book.title}`;
+          setStatus(`完了: ${book.title}（${book.charCount} 文字${pageErrs ? ` / 頁エラー${pageErrs}` : ""}）`);
           renderShelf();
         }
         return { ok: true, skipped: false };
+      } catch (e) {
+        book.errMsg = `例外: ${e?.message || e}`;
+        setStatus(`${prefix}索引化エラー (${book.title}): ${book.errMsg}`);
+        if (!silentRender) renderShelf();
+        return { ok: false, reason: "error" };
       } finally {
         if (shouldDestroy && tempDoc) {
           try { await tempDoc.destroy(); } catch {}
@@ -483,49 +500,28 @@
       const label = force ? "一斉再索引" : "一斉索引化";
       if (state.batchMode === mode) {
         state.batchCancel = true;
-        $("status-line").textContent = `${label}の停止を要求しました...`;
+        setStatus(`${label}の停止を要求しました...`);
         return;
       }
       const targets = force ? [...state.books] : state.books.filter((b) => !b.indexed);
-      if (targets.length === 0) {
-        $("status-line").textContent = "すべて索引化済みです。";
-        return;
-      }
-      state.batchMode = mode;
-      state.batchCancel = false;
+      if (targets.length === 0) { setStatus("すべて索引化済みです。"); return; }
+      state.batchMode = mode; state.batchCancel = false;
       updateBatchButtons();
 
-      let doneCount = 0;
-      let failCount = 0;
+      let doneCount = 0, failCount = 0;
       try {
         for (let i = 0; i < targets.length; i++) {
           if (state.batchCancel) break;
           const b = targets[i];
-          const prefix = `[${i + 1}/${targets.length}] `;
-          const res = await indexBook(b, { prefix, silentRender: true, force });
-          if (res.ok) {
-            doneCount++;
-            renderShelf();
-          } else if (res.reason === "auth") {
-            failCount++;
-            break;
-          } else if (res.reason === "cancelled") {
-            break;
-          } else {
-            failCount++;
-          }
+          const res = await indexBook(b, { prefix: `[${i + 1}/${targets.length}] `, silentRender: true, force });
+          if (res.ok) { doneCount++; renderShelf(); }
+          else if (res.reason === "auth" || res.reason === "cancelled") { failCount++; break; }
+          else { failCount++; renderShelf(); }
         }
         renderShelf();
-        if (state.batchCancel) {
-          $("status-line").textContent = `${label}を停止しました（完了 ${doneCount} 冊 / 残り ${targets.length - doneCount - failCount} 冊）`;
-        } else if (failCount > 0) {
-          $("status-line").textContent = `${label}が一部失敗しました（完了 ${doneCount} 冊 / 失敗 ${failCount} 冊）`;
-        } else {
-          $("status-line").textContent = `${label}が完了しました（${doneCount} 冊）`;
-        }
+        setStatus(`${label}終了（成功 ${doneCount} / 失敗 ${failCount}）`);
       } finally {
-        state.batchMode = null;
-        state.batchCancel = false;
+        state.batchMode = null; state.batchCancel = false;
         updateBatchButtons();
       }
     }
@@ -550,31 +546,27 @@
       $("results-list").innerHTML = "";
       const qCompact = compactNorm(q);
       const hits = [];
-      let unindexed = 0;
-      let emptyTextBooks = 0;
+      let unindexed = 0, emptyTextBooks = 0, indexedBooks = 0;
 
       for (const b of state.books) {
         if (!b.indexed || !Array.isArray(b.pagesText)) {
           const cached = await dbGetText(`${b.source}:${b.id}:${b.modifiedTime}`);
           if (cached && Array.isArray(cached.pagesText)) {
-            b.pagesText = cached.pagesText;
-            b.indexed = true;
+            b.pagesText = cached.pagesText; b.indexed = true;
             b.charCount = cached.pagesText.reduce((sum, t) => sum + (t ? t.length : 0), 0);
-          } else {
-            unindexed++;
-            continue;
-          }
+          } else { unindexed++; continue; }
         }
+        indexedBooks++;
         if ((b.charCount || 0) === 0) { emptyTextBooks++; continue; }
         b.pagesText.forEach((t, i) => {
           if (compactNorm(t).includes(qCompact)) hits.push({ b, p: i + 1, t });
         });
       }
 
-      const notes = [];
-      if (unindexed) notes.push(`未索引 ${unindexed} 冊`);
-      if (emptyTextBooks) notes.push(`文字なし ${emptyTextBooks} 冊`);
-      $("results-summary").textContent = `「${q}」の一致：${hits.length} ページ` + (notes.length ? `（${notes.join(" / ")}）` : "");
+      const notes = [`対象${indexedBooks}冊`];
+      if (unindexed) notes.push(`未索引${unindexed}`);
+      if (emptyTextBooks) notes.push(`文字なし${emptyTextBooks}`);
+      $("results-summary").textContent = `「${q}」の一致：${hits.length} ページ（${notes.join(" / ")}）`;
 
       hits.slice(0, 100).forEach((h) => {
         const d = document.createElement("div"); d.className = "result-item";
@@ -598,8 +590,8 @@
       for (const b of list) {
         const card = document.createElement("div"); card.className = "book-card";
         const sizeLabel = b.sizeBytes ? `${(b.sizeBytes/1024/1024).toFixed(1)} MB` : "PDF";
-        const badgeText = b.indexed ? (b.charCount > 0 ? `索引済 ${b.charCount}字` : "文字なし") : "未索引";
-        const badgeClass = b.indexed && b.charCount > 0 ? "badge ok" : "badge";
+        const badgeText = b.errMsg ? b.errMsg : (b.indexed ? (b.charCount > 0 ? `索引済 ${b.charCount}字` : "文字なし") : "未索引");
+        const badgeClass = b.indexed && b.charCount > 0 && !b.errMsg ? "badge ok" : "badge";
         card.innerHTML = `
           <div class="book-cover"><span>開く</span></div>
           <div class="book-meta">
@@ -615,10 +607,7 @@
         card.querySelector(".book-title").onclick = () => openViewer(b, 1);
         const idxBtn = card.querySelector(".index-btn");
         idxBtn.disabled = !!state.batchMode;
-        idxBtn.onclick = async (ev) => {
-          ev.stopPropagation();
-          await indexBook(b, { force: b.indexed });
-        };
+        idxBtn.onclick = async (ev) => { ev.stopPropagation(); await indexBook(b, { force: b.indexed }); };
         $("shelf-grid").appendChild(card);
       }
     }
@@ -631,8 +620,8 @@
         $("viewer-screen").classList.add("active");
         renderCurrentPages();
         if (!book.indexed && !state.batchMode) indexBook(book).catch(() => {});
-      } catch {
-        $("status-line").textContent = "PDFを開くには再認証または再同期が必要です。";
+      } catch (e) {
+        setStatus(`閲覧エラー: ${e?.message || e}`);
       }
     }
     $("close-viewer").onclick = () => { $("viewer-screen").classList.remove("active"); $("viewer-findbar").classList.remove("active"); };
@@ -677,16 +666,15 @@
       if (savedShelf.length) {
         state.books = [];
         for (const m of savedShelf) {
-          const book = { ...m, pdfDoc: null, buffer: null, numPages: 0, pagesText: null, indexed: false, charCount: 0 };
+          const book = { ...m, pdfDoc: null, buffer: null, numPages: 0, pagesText: null, indexed: false, charCount: 0, errMsg: "" };
           const cached = await dbGetText(`${book.source}:${book.id}:${book.modifiedTime}`);
           if (cached && Array.isArray(cached.pagesText)) {
-            book.pagesText = cached.pagesText;
-            book.indexed = true;
+            book.pagesText = cached.pagesText; book.indexed = true;
             book.charCount = cached.pagesText.reduce((sum, t) => sum + (t ? t.length : 0), 0);
           }
           state.books.push(book);
         }
-        $("status-line").textContent = `保存済みの書架を復元しました（${state.books.length} 冊）`;
+        setStatus(`保存済みの書架を復元しました（${state.books.length} 冊）`);
       }
       renderShelf();
     })();
