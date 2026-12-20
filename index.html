@@ -98,7 +98,7 @@
   <header>
     <div class="brand" id="go-home"><h1>文殿</h1><span>デジタル書庫</span></div>
     <div class="header-actions">
-      <button id="drive-connect" class="primary">再同期</button>
+      <button id="drive-connect" class="primary">ドライブ同期</button>
       <label class="btn-label" for="pdf-upload">＋ 一時PDF</label>
       <input type="file" id="pdf-upload" class="hidden" accept="application/pdf" multiple />
       <button id="open-settings">⚙ 設定</button>
@@ -122,7 +122,7 @@
     <div id="shelf-grid" class="shelf-grid"></div>
     <div id="empty-state" class="empty-state">
       <h2>書架は空です</h2>
-      <p style="font-family: -apple-system, sans-serif; font-size: 0.9rem; line-height: 1.7;">「再同期」でGoogleドライブから読み込むか、「＋ 一時PDF」から選択してください。</p>
+      <p style="font-family: -apple-system, sans-serif; font-size: 0.9rem; line-height: 1.7;">「ドライブ同期」でGoogleドライブから読み込むか、「＋ 一時PDF」から選択してください。</p>
     </div>
   </main>
   <section id="viewer-screen">
@@ -145,7 +145,7 @@
         <input type="text" id="drive-client-id" placeholder="OAuth クライアント ID" />
         <input type="text" id="drive-folder-id" placeholder="対象フォルダ ID（任意）" />
         <button id="save-drive-config" class="primary">ドライブ設定を保存</button>
-        <button id="clear-cache">キャッシュ削除</button>
+        <button id="clear-cache">テキストキャッシュ削除</button>
       </div>
       <div class="setting-group">
         <label>背景画像</label>
@@ -160,32 +160,27 @@
   <script>
     const CONFIG = { defaultSpreadMode: true, defaultRightToLeft: true, googleDrive: { clientId: "", folderId: "", scope: "https://www.googleapis.com/auth/drive.readonly" } };
     pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-    const state = { books: [], accessToken: null, tokenExpiresAt: 0, tokenClient: null, currentBook: null, currentPage: 1, spreadMode: true, rightToLeft: true, zoom: 1.0, renderTaskId: 0 };
+    const state = { books: [], accessToken: null, tokenExpiresAt: 0, tokenClient: null, currentBook: null, currentPage: 1, spreadMode: true, rightToLeft: true, zoom: 1.0, renderTaskId: 0, syncing: false };
     const $ = (id) => document.getElementById(id);
 
     function openDB() {
       return new Promise((resolve, reject) => {
-        const req = indexedDB.open("fumidono_v2", 1);
+        const req = indexedDB.open("fumidono_v3", 1);
         req.onupgradeneeded = () => {
-          const db = req.result;
-          if (!db.objectStoreNames.contains("books")) db.createObjectStore("books", { keyPath: "id" });
-          if (!db.objectStoreNames.contains("texts")) db.createObjectStore("texts", { keyPath: "cacheKey" });
+          if (!req.result.objectStoreNames.contains("texts")) req.result.createObjectStore("texts", { keyPath: "cacheKey" });
         };
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
       });
     }
-    async function dbGet(store, key) {
-      try { const db = await openDB(); return await new Promise((r) => { const q = db.transaction(store, "readonly").objectStore(store).get(key); q.onsuccess = () => r(q.result || null); q.onerror = () => r(null); }); } catch { return null; }
+    async function dbGetText(cacheKey) {
+      try { const db = await openDB(); return await new Promise((r) => { const q = db.transaction("texts", "readonly").objectStore("texts").get(cacheKey); q.onsuccess = () => r(q.result?.pagesText || null); q.onerror = () => r(null); }); } catch { return null; }
     }
-    async function dbPut(store, val) {
-      try { const db = await openDB(); db.transaction(store, "readwrite").objectStore(store).put(val); } catch {}
+    async function dbPutText(cacheKey, pagesText) {
+      try { const db = await openDB(); db.transaction("texts", "readwrite").objectStore("texts").put({ cacheKey, pagesText, savedAt: Date.now() }); } catch {}
     }
-    async function dbAll(store) {
-      try { const db = await openDB(); return await new Promise((r) => { const q = db.transaction(store, "readonly").objectStore(store).getAll(); q.onsuccess = () => r(q.result || []); q.onerror = () => r([]); }); } catch { return []; }
-    }
-    async function dbClearAll() {
-      try { const db = await openDB(); db.transaction(["books", "texts"], "readwrite").objectStore("books").clear(); db.transaction(["books", "texts"], "readwrite").objectStore("texts").clear(); } catch {}
+    async function dbClearTexts() {
+      try { const db = await openDB(); db.transaction("texts", "readwrite").objectStore("texts").clear(); } catch {}
     }
 
     function loadSettings() {
@@ -211,7 +206,7 @@
       localStorage.setItem("fumidono_drive_folder_id", CONFIG.googleDrive.folderId);
       alert("設定を保存しました。");
     };
-    $("clear-cache").onclick = async () => { await dbClearAll(); state.books = []; renderShelf(); alert("キャッシュを削除しました。"); };
+    $("clear-cache").onclick = async () => { await dbClearTexts(); alert("テキストキャッシュを削除しました。"); };
     $("open-settings").onclick = () => $("settings-modal").classList.add("active");
     $("close-settings").onclick = () => $("settings-modal").classList.remove("active");
     $("bg-upload").onchange = (e) => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { $("bg-layer").style.backgroundImage = `url(${r.result})`; try { localStorage.setItem("fumidono_bg_image", r.result); } catch {} }; r.readAsDataURL(f); };
@@ -219,16 +214,6 @@
     document.querySelectorAll(".preset-btn").forEach((b) => b.onclick = () => { document.documentElement.style.setProperty("--bg-color", b.dataset.bg); localStorage.setItem("fumidono_bg_color", b.dataset.bg); });
     $("overlay-range").oninput = () => { const v = $("overlay-range").value; document.documentElement.style.setProperty("--overlay-opacity", v); $("overlay-val").textContent = `${Math.round(v * 100)}%`; localStorage.setItem("fumidono_overlay", v); };
     $("blur-range").oninput = () => { const v = $("blur-range").value; document.documentElement.style.setProperty("--bg-blur", `${v}px`); $("blur-val").textContent = `${v}px`; localStorage.setItem("fumidono_blur", v); };
-
-    async function registerBook(meta, persist = true) {
-      const pdfDoc = await pdfjsLib.getDocument({ data: meta.buffer.slice(0) }).promise;
-      const cacheKey = `${meta.source}:${meta.id}:${meta.modifiedTime}`;
-      const cached = await dbGet("texts", cacheKey);
-      const book = { ...meta, numPages: pdfDoc.numPages, pdfDoc, pagesText: cached ? cached.pagesText : null, indexed: !!cached };
-      state.books = state.books.filter((b) => b.id !== meta.id);
-      state.books.unshift(book);
-      if (persist && meta.source === "drive") await dbPut("books", { id: meta.id, title: meta.title, source: meta.source, modifiedTime: meta.modifiedTime, sizeBytes: meta.sizeBytes, buffer: meta.buffer });
-    }
 
     function connectDrive(interactive = true) {
       if (!CONFIG.googleDrive.clientId) return;
@@ -254,43 +239,83 @@
     };
 
     async function syncDriveFiles() {
-      $("status-line").textContent = "Googleドライブと同期中...";
-      const q = ["mimeType = 'application/pdf'", "trashed = false"];
-      if (CONFIG.googleDrive.folderId) q.push(`'${CONFIG.googleDrive.folderId}' in parents`);
-      const url = new URL("https://www.googleapis.com/drive/v3/files");
-      url.searchParams.set("q", q.join(" and "));
-      url.searchParams.set("fields", "files(id,name,size,modifiedTime)");
-      url.searchParams.set("pageSize", "100");
-      const res = await fetch(url, { headers: { Authorization: `Bearer ${state.accessToken}` } });
-      if (!res.ok) { $("status-line").textContent = "同期に失敗しました（再同期を押してください）。"; return; }
-      const files = (await res.json()).files || [];
-      for (const f of files) {
-        if (state.books.some((b) => b.id === f.id && b.modifiedTime === f.modifiedTime)) continue;
-        $("status-line").textContent = `取得中：${f.name}`;
-        const dl = await fetch(`https://www.googleapis.com/drive/v3/files/${f.id}?alt=media`, { headers: { Authorization: `Bearer ${state.accessToken}` } });
-        if (!dl.ok) continue;
-        const buffer = await dl.arrayBuffer();
-        await registerBook({ id: f.id, title: f.name.replace(/\.pdf$/i, ""), source: "drive", modifiedTime: f.modifiedTime || "0", sizeBytes: Number(f.size || buffer.byteLength), buffer }, true);
+      if (state.syncing) return;
+      state.syncing = true;
+      try {
+        $("status-line").textContent = "Googleドライブから一覧を取得中...";
+        const q = ["mimeType = 'application/pdf'", "trashed = false"];
+        if (CONFIG.googleDrive.folderId) q.push(`'${CONFIG.googleDrive.folderId}' in parents`);
+        const url = new URL("https://www.googleapis.com/drive/v3/files");
+        url.searchParams.set("q", q.join(" and "));
+        url.searchParams.set("fields", "files(id,name,size,modifiedTime)");
+        url.searchParams.set("pageSize", "100");
+        const res = await fetch(url, { headers: { Authorization: `Bearer ${state.accessToken}` } });
+        if (!res.ok) { $("status-line").textContent = "同期に失敗しました。"; return; }
+        const files = (await res.json()).files || [];
+
+        const metas = files.map((f) => ({
+          id: f.id,
+          title: f.name.replace(/\.pdf$/i, ""),
+          source: "drive",
+          modifiedTime: f.modifiedTime || "0",
+          sizeBytes: Number(f.size || 0),
+          buffer: null,
+          pdfDoc: null,
+          numPages: 0,
+          pagesText: null,
+          indexed: false
+        }));
+        state.books = metas;
+        await renderShelfMetaOnly();
+
+        for (let i = 0; i < state.books.length; i++) {
+          const b = state.books[i];
+          $("status-line").textContent = `一覧更新完了（${state.books.length} 冊）。必要時にPDFを取得します。`;
+          const cached = await dbGetText(`${b.source}:${b.id}:${b.modifiedTime}`);
+          if (cached) { b.pagesText = cached; b.indexed = true; }
+        }
+      } finally {
+        state.syncing = false;
       }
-      $("status-line").textContent = `同期完了（${files.length} 件・保存済み）`;
-      renderShelf();
+    }
+
+    async function ensurePdfLoaded(book) {
+      if (book.pdfDoc) return book.pdfDoc;
+      if (book.source === "drive") {
+        $("status-line").textContent = `PDFを読み込み中：${book.title}...`;
+        const dl = await fetch(`https://www.googleapis.com/drive/v3/files/${book.id}?alt=media`, {
+          headers: { Authorization: `Bearer ${state.accessToken}` }
+        });
+        if (!dl.ok) throw new Error("download failed");
+        const buffer = await dl.arrayBuffer();
+        book.pdfDoc = await pdfjsLib.getDocument({ data: buffer }).promise;
+        book.numPages = book.pdfDoc.numPages;
+        $("status-line").textContent = "";
+        return book.pdfDoc;
+      }
+      throw new Error("no buffer");
     }
 
     $("pdf-upload").onchange = async (e) => {
       for (const f of Array.from(e.target.files || [])) {
-        await registerBook({ id: "local:" + f.name + ":" + f.size, title: f.name.replace(/\.pdf$/i, ""), source: "local", modifiedTime: String(f.lastModified || 0), sizeBytes: f.size, buffer: await f.arrayBuffer() }, false);
+        const buffer = await f.arrayBuffer();
+        const pdfDoc = await pdfjsLib.getDocument({ data: buffer }).promise;
+        const meta = { id: "local:" + f.name + ":" + f.size, title: f.name.replace(/\.pdf$/i, ""), source: "local", modifiedTime: String(f.lastModified || 0), sizeBytes: f.size, buffer, pdfDoc, numPages: pdfDoc.numPages, pagesText: null, indexed: false };
+        state.books = state.books.filter((x) => x.id !== meta.id);
+        state.books.unshift(meta);
       }
       $("pdf-upload").value = "";
-      renderShelf();
+      await renderShelfMetaOnly();
     };
 
     const norm = (s) => (s || "").normalize("NFKC").toLowerCase();
     async function extractBookText(book) {
       if (book.indexed && Array.isArray(book.pagesText)) return book.pagesText;
+      const pdfDoc = await ensurePdfLoaded(book);
       const texts = [];
-      for (let p = 1; p <= book.numPages; p++) {
+      for (let p = 1; p <= pdfDoc.numPages; p++) {
         try {
-          const page = await book.pdfDoc.getPage(p);
+          const page = await pdfDoc.getPage(p);
           const c = await page.getTextContent();
           let out = "";
           for (const it of c.items) { out += it.str || ""; if (it.hasEOL) out += "\n"; }
@@ -298,7 +323,8 @@
         } catch { texts.push(""); }
       }
       book.pagesText = texts; book.indexed = true;
-      await dbPut("texts", { cacheKey: `${book.source}:${book.id}:${book.modifiedTime}`, pagesText: texts });
+      book.numPages = pdfDoc.numPages;
+      await dbPutText(`${book.source}:${book.id}:${book.modifiedTime}`, texts);
       return texts;
     }
     const esc = (s) => s.replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
@@ -311,13 +337,15 @@
 
     async function runSearch() {
       const q = $("search-input").value.trim();
-      if (!q) { $("search-results").classList.remove("active"); renderShelf(); return; }
-      if ($("search-mode").value === "title") { $("search-results").classList.remove("active"); renderShelf(q); return; }
+      if (!q) { $("search-results").classList.remove("active"); renderShelfMetaOnly(); return; }
+      if ($("search-mode").value === "title") { $("search-results").classList.remove("active"); renderShelfMetaOnly(q); return; }
       $("search-results").classList.add("active"); $("results-list").innerHTML = ""; $("results-summary").textContent = "検索中...";
       const hits = [];
       for (const b of state.books) {
-        const texts = await extractBookText(b);
-        texts.forEach((t, i) => { if (norm(t).includes(norm(q))) hits.push({ b, p: i + 1, t }); });
+        try {
+          const texts = await extractBookText(b);
+          texts.forEach((t, i) => { if (norm(t).includes(norm(q))) hits.push({ b, p: i + 1, t }); });
+        } catch {}
       }
       $("results-summary").textContent = `「${q}」の一致：${hits.length} ページ`;
       hits.slice(0, 100).forEach((h) => {
@@ -329,29 +357,35 @@
     }
     $("search-run").onclick = runSearch;
     $("search-input").onkeydown = (e) => { if (e.key === "Enter") runSearch(); };
-    $("search-clear").onclick = () => { $("search-input").value = ""; $("search-results").classList.remove("active"); renderShelf(); };
+    $("search-clear").onclick = () => { $("search-input").value = ""; $("search-results").classList.remove("active"); renderShelfMetaOnly(); };
     $("close-results").onclick = () => $("search-results").classList.remove("active");
 
-    async function renderShelf(filter = "") {
+    async function renderShelfMetaOnly(filter = "") {
       const q = norm(filter.trim()), list = state.books.filter((b) => norm(b.title).includes(q));
       $("book-count").textContent = `蔵書 ${list.length} 冊`; $("shelf-grid").innerHTML = "";
       $("empty-state").style.display = state.books.length ? "none" : "block";
       for (const b of list) {
         const card = document.createElement("div"); card.className = "book-card";
-        card.innerHTML = `<div class="book-cover"><span>読込中...</span></div><div class="book-meta"><h3 class="book-title"></h3><div class="book-sub">${b.numPages} ページ / ${((b.sizeBytes||0)/1024/1024).toFixed(1)} MB</div></div>`;
+        const sizeLabel = b.sizeBytes ? `${(b.sizeBytes/1024/1024).toFixed(1)} MB` : "PDF";
+        const pageLabel = b.numPages ? `${b.numPages} ページ / ` : "";
+        card.innerHTML = `<div class="book-cover"><span>タップで開く</span></div><div class="book-meta"><h3 class="book-title"></h3><div class="book-sub">${pageLabel}${sizeLabel}</div></div>`;
         card.querySelector(".book-title").textContent = b.title;
         card.onclick = () => openViewer(b, 1);
         $("shelf-grid").appendChild(card);
-        try {
-          const page = await b.pdfDoc.getPage(1), vp = page.getViewport({ scale: 0.45 });
-          const canvas = document.createElement("canvas"); canvas.width = vp.width; canvas.height = vp.height;
-          await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
-          card.querySelector(".book-cover").innerHTML = ""; card.querySelector(".book-cover").appendChild(canvas);
-        } catch {}
       }
     }
 
-    function openViewer(book, p = 1) { state.currentBook = book; state.currentPage = p; state.zoom = 1.0; $("viewer-title").textContent = book.title; $("page-slider").max = book.numPages; $("viewer-screen").classList.add("active"); renderCurrentPages(); }
+    async function openViewer(book, p = 1) {
+      try {
+        await ensurePdfLoaded(book);
+        state.currentBook = book; state.currentPage = Math.max(1, Math.min(book.numPages, p)); state.zoom = 1.0;
+        $("viewer-title").textContent = book.title; $("page-slider").max = book.numPages;
+        $("viewer-screen").classList.add("active");
+        renderCurrentPages();
+      } catch {
+        alert("PDFの読み込みに失敗しました。再同期をお試しください。");
+      }
+    }
     $("close-viewer").onclick = () => { $("viewer-screen").classList.remove("active"); $("viewer-findbar").classList.remove("active"); };
     $("toggle-findbar").onclick = () => $("viewer-findbar").classList.toggle("active");
     $("find-next").onclick = async () => {
@@ -386,15 +420,8 @@
       else { await renderPageToCanvas(p1, $("canvas-left")); if (id === state.renderTaskId) await renderPageToCanvas(p2, $("canvas-right")); }
     }
 
-    (async () => {
-      loadSettings();
-      const savedBooks = await dbAll("books");
-      for (const b of savedBooks) await registerBook(b, false);
-      renderShelf();
-      if (CONFIG.googleDrive.clientId && state.accessToken && Date.now() < state.tokenExpiresAt - 60000) {
-        syncDriveFiles();
-      }
-    })();
+    loadSettings();
+    renderShelfMetaOnly();
   </script>
 </body>
 </html>
