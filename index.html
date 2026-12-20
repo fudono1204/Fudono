@@ -167,13 +167,24 @@
   </div>
   <script>
     const CONFIG = { googleDrive: { clientId: "", folderId: "", scope: "https://www.googleapis.com/auth/drive.readonly" } };
-    pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+    const PDF_JS_BASE = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174";
+    const PDF_DOC_OPTS = {
+      cMapUrl: `${PDF_JS_BASE}/cmaps/`,
+      cMapPacked: true,
+      standardFontDataUrl: `${PDF_JS_BASE}/standard_fonts/`
+    };
+    pdfjsLib.GlobalWorkerOptions.workerSrc = `${PDF_JS_BASE}/pdf.worker.min.js`;
+
     const state = {
       books: [], accessToken: null, tokenExpiresAt: 0, tokenClient: null,
       currentBook: null, currentPage: 1, spreadMode: true, rightToLeft: true, zoom: 1.0,
       renderTaskId: 0, syncing: false, indexing: false, batchIndexing: false, batchCancel: false
     };
     const $ = (id) => document.getElementById(id);
+
+    function openPdfDocument(buffer) {
+      return pdfjsLib.getDocument({ data: buffer.slice(0), ...PDF_DOC_OPTS }).promise;
+    }
 
     function openDB() {
       return new Promise((resolve, reject) => {
@@ -319,7 +330,7 @@
     async function ensurePdfLoaded(book) {
       if (book.pdfDoc) return book.pdfDoc;
       if (book.buffer) {
-        book.pdfDoc = await pdfjsLib.getDocument({ data: book.buffer.slice(0) }).promise;
+        book.pdfDoc = await openPdfDocument(book.buffer);
         book.numPages = book.pdfDoc.numPages;
         return book.pdfDoc;
       }
@@ -334,7 +345,7 @@
         });
         if (!dl.ok) throw new Error("download failed");
         const buffer = await dl.arrayBuffer();
-        book.pdfDoc = await pdfjsLib.getDocument({ data: buffer }).promise;
+        book.pdfDoc = await openPdfDocument(buffer);
         book.numPages = book.pdfDoc.numPages;
         $("status-line").textContent = "";
         return book.pdfDoc;
@@ -345,7 +356,7 @@
     $("pdf-upload").onchange = async (e) => {
       for (const f of Array.from(e.target.files || [])) {
         const buffer = await f.arrayBuffer();
-        const pdfDoc = await pdfjsLib.getDocument({ data: buffer.slice(0) }).promise;
+        const pdfDoc = await openPdfDocument(buffer);
         const meta = {
           id: "local:" + f.name + ":" + f.size, title: f.name.replace(/\.pdf$/i, ""),
           source: "local", modifiedTime: String(f.lastModified || 0), sizeBytes: f.size,
@@ -381,7 +392,7 @@
         if (book.pdfDoc) {
           tempDoc = book.pdfDoc;
         } else if (book.buffer) {
-          tempDoc = await pdfjsLib.getDocument({ data: book.buffer.slice(0) }).promise;
+          tempDoc = await openPdfDocument(book.buffer);
           shouldDestroy = true;
         } else if (book.source === "drive") {
           if (!state.accessToken || Date.now() >= state.tokenExpiresAt - 60000) {
@@ -397,7 +408,7 @@
             return { ok: false, reason: "download" };
           }
           const buffer = await dl.arrayBuffer();
-          tempDoc = await pdfjsLib.getDocument({ data: buffer }).promise;
+          tempDoc = await openPdfDocument(buffer);
           shouldDestroy = true;
         } else {
           return { ok: false, reason: "no_source" };
@@ -420,6 +431,7 @@
               if (it.hasEOL) out += "\n";
             }
             texts.push(out.trim());
+            try { page.cleanup(); } catch {}
           } catch {
             texts.push("");
           }
@@ -627,6 +639,7 @@
       const page = await state.currentBook.pdfDoc.getPage(p), vp = page.getViewport({ scale: 1.2 * state.zoom * Math.min(devicePixelRatio || 1, 2) });
       canvas.width = vp.width; canvas.height = vp.height; canvas.style.display = "block"; canvas.style.maxWidth = state.spreadMode ? "48%" : "96%";
       await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+      try { page.cleanup(); } catch {}
     }
     async function renderCurrentPages() {
       const id = ++state.renderTaskId, p1 = state.currentPage, p2 = state.spreadMode && p1 + 1 <= state.currentBook.numPages ? p1 + 1 : null;
