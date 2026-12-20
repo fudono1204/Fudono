@@ -174,24 +174,46 @@
       cMapPacked: true,
       standardFontDataUrl: `${PDF_JS_BASE}/standard_fonts/`
     };
-    pdfjsLib.GlobalWorkerOptions.workerSrc = `${PDF_JS_BASE}/pdf.worker.min.js`;
+    if (window.pdfjsLib) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = `${PDF_JS_BASE}/pdf.worker.min.js`;
+    }
 
     const state = {
       books: [], accessToken: null, tokenExpiresAt: 0, tokenClient: null,
       currentBook: null, currentPage: 1, spreadMode: true, rightToLeft: true, zoom: 1.0,
-      renderTaskId: 0, syncing: false, indexing: false, batchMode: null, batchCancel: false
+      renderTaskId: 0, syncing: false, batchMode: null, batchCancel: false,
+      indexQueue: Promise.resolve()
     };
     const $ = (id) => document.getElementById(id);
     const setStatus = (msg) => { $("status-line").textContent = msg; };
 
-    async function openPdfDocumentWithFallback(buffer) {
-      const copy = buffer.slice(0);
-      try {
-        return await pdfjsLib.getDocument({ data: copy, ...PDF_DOC_OPTS }).promise;
-      } catch (err) {
-        setStatus(`CMap読込失敗のため基本モードで再試行: ${err?.message || err}`);
-        return await pdfjsLib.getDocument({ data: buffer.slice(0), disableAutoFetch: true }).promise;
+    function isPdfHeader(buf) {
+      if (!buf || buf.byteLength < 5) return false;
+      const sig = String.fromCharCode(...new Uint8Array(buf.slice(0, 5)));
+      return sig === "%PDF-";
+    }
+
+    async function openPdfDocumentWithFallback(buffer, label = "") {
+      if (!window.pdfjsLib) throw new Error("pdfjsLib が読み込まれていません");
+      if (!isPdfHeader(buffer)) {
+        const preview = new TextDecoder().decode(new Uint8Array(buffer.slice(0, 80))).replace(/\s+/g, " ");
+        throw new Error(`PDFヘッダ不正 (${label}): ${preview}`);
       }
+      const attempts = [
+        { name: "cMap", opts: { data: buffer.slice(0), ...PDF_DOC_OPTS } },
+        { name: "basic", opts: { data: buffer.slice(0), disableAutoFetch: true } },
+        { name: "noFontFace", opts: { data: buffer.slice(0), disableFontFace: true, useSystemFonts: true } }
+      ];
+      let lastErr = null;
+      for (const a of attempts) {
+        try {
+          return await pdfjsLib.getDocument(a.opts).promise;
+        } catch (err) {
+          lastErr = err;
+          console.warn(`[文殿] getDocument(${a.name}) 失敗:`, err);
+        }
+      }
+      throw lastErr || new Error("getDocument 失敗");
     }
 
     function openDB() {
@@ -354,7 +376,7 @@
     async function ensurePdfLoaded(book) {
       if (book.pdfDoc) return book.pdfDoc;
       if (book.buffer) {
-        book.pdfDoc = await openPdfDocumentWithFallback(book.buffer);
+        book.pdfDoc = await openPdfDocumentWithFallback(book.buffer, book.title);
         book.numPages = book.pdfDoc.numPages;
         return book.pdfDoc;
       }
@@ -369,7 +391,7 @@
         });
         if (!dl.ok) throw new Error(`HTTP ${dl.status}`);
         const buffer = await dl.arrayBuffer();
-        book.pdfDoc = await openPdfDocumentWithFallback(buffer);
+        book.pdfDoc = await openPdfDocumentWithFallback(buffer, book.title);
         book.numPages = book.pdfDoc.numPages;
         setStatus("");
         return book.pdfDoc;
@@ -378,17 +400,25 @@
     }
 
     $("pdf-upload").onchange = async (e) => {
-      for (const f of Array.from(e.target.files || [])) {
-        const buffer = await f.arrayBuffer();
-        const pdfDoc = await openPdfDocumentWithFallback(buffer);
-        const meta = {
-          id: "local:" + f.name + ":" + f.size, title: f.name.replace(/\.pdf$/i, ""),
-          source: "local", modifiedTime: String(f.lastModified || 0), sizeBytes: f.size,
-          buffer, pdfDoc, numPages: pdfDoc.numPages, pagesText: null, indexed: false, charCount: 0, errMsg: ""
-        };
-        state.books = state.books.filter((x) => x.id !== meta.id);
-        state.books.unshift(meta);
-        await indexBook(meta, { force: true });
+      const files = Array.from(e.target.files || []);
+      for (const f of files) {
+        try {
+          setStatus(`一時PDF読込中: ${f.name}`);
+          const buffer = await f.arrayBuffer();
+          const pdfDoc = await openPdfDocumentWithFallback(buffer, f.name);
+          const meta = {
+            id: "local:" + f.name + ":" + f.size, title: f.name.replace(/\.pdf$/i, ""),
+            source: "local", modifiedTime: String(f.lastModified || 0), sizeBytes: f.size,
+            buffer, pdfDoc, numPages: pdfDoc.numPages, pagesText: null, indexed: false, charCount: 0, errMsg: ""
+          };
+          state.books = state.books.filter((x) => x.id !== meta.id);
+          state.books.unshift(meta);
+          renderShelf();
+          await indexBook(meta, { force: true });
+        } catch (err) {
+          console.error("[文殿] 一時PDF失敗:", f.name, err);
+          setStatus(`一時PDF失敗 (${f.name}): ${err?.message || err}`);
+        }
       }
       $("pdf-upload").value = "";
       renderShelf();
@@ -397,10 +427,18 @@
     const norm = (s) => (s || "").normalize("NFKC").toLowerCase();
     const compactNorm = (s) => norm(s).replace(/[\s\u3000\r\n]+/g, "");
 
+    function enqueueIndex(fn) {
+      const run = state.indexQueue.then(fn, fn);
+      state.indexQueue = run.catch(() => {});
+      return run;
+    }
+
     async function indexBook(book, opts = {}) {
+      return enqueueIndex(() => indexBookNow(book, opts));
+    }
+
+    async function indexBookNow(book, opts = {}) {
       const { prefix = "", silentRender = false, force = false } = opts;
-      if (state.indexing) return { ok: false, reason: "busy" };
-      state.indexing = true;
       const cacheKey = `${book.source}:${book.id}:${book.modifiedTime}`;
       let tempDoc = null;
       let shouldDestroy = false;
@@ -421,7 +459,7 @@
         if (book.pdfDoc) {
           tempDoc = book.pdfDoc;
         } else if (book.buffer) {
-          tempDoc = await openPdfDocumentWithFallback(book.buffer);
+          tempDoc = await openPdfDocumentWithFallback(book.buffer, book.title);
           shouldDestroy = true;
         } else if (book.source === "drive") {
           if (!state.accessToken || Date.now() >= state.tokenExpiresAt - 60000) {
@@ -439,7 +477,7 @@
             return { ok: false, reason: "download" };
           }
           const buffer = await dl.arrayBuffer();
-          tempDoc = await openPdfDocumentWithFallback(buffer);
+          tempDoc = await openPdfDocumentWithFallback(buffer, book.title);
           shouldDestroy = true;
         } else {
           return { ok: false, reason: "no_source" };
@@ -449,6 +487,8 @@
         book.numPages = total;
         const texts = [];
         let pageErrs = 0;
+        let totalItems = 0;
+
         for (let p = 1; p <= total; p++) {
           if (state.batchCancel) {
             setStatus(`${prefix}中断: ${book.title}`);
@@ -456,34 +496,42 @@
           }
           try {
             const page = await tempDoc.getPage(p);
-            const c = await page.getTextContent();
+            const c = await page.getTextContent({ includeMarkedContent: false });
+            const items = Array.isArray(c.items) ? c.items : [];
+            totalItems += items.length;
             let out = "";
-            for (const it of c.items) {
-              out += it.str || "";
+            for (const it of items) {
+              if (typeof it.str === "string") out += it.str;
               if (it.hasEOL) out += "\n";
             }
             texts.push(out.trim());
             try { page.cleanup(); } catch {}
-          } catch {
+          } catch (pe) {
             pageErrs++;
+            console.warn(`[文殿] 頁抽出エラー ${book.title} p.${p}:`, pe);
             texts.push("");
           }
           if (p % 10 === 0 || p === total) {
             setStatus(`${prefix}抽出中: ${book.title} (${p}/${total})`);
           }
         }
+
         book.pagesText = texts;
         book.indexed = true;
         book.charCount = texts.reduce((sum, t) => sum + (t ? t.length : 0), 0);
         book.errMsg = pageErrs ? `頁エラー${pageErrs}` : "";
-        await dbPut("texts", { cacheKey, pagesText: texts, savedAt: Date.now() });
+        console.info(`[文殿] 索引完了: ${book.title} pages=${total} items=${totalItems} chars=${book.charCount} errs=${pageErrs}`);
+
+        await dbPut("texts", { cacheKey, pagesText: texts, pageCount: total, savedAt: Date.now() });
         if (!silentRender) {
-          setStatus(`完了: ${book.title}（${book.charCount} 文字${pageErrs ? ` / 頁エラー${pageErrs}` : ""}）`);
+          const zeroHint = book.charCount === 0 ? ` / items=${totalItems} (画像PDFまたはフォント未対応)` : "";
+          setStatus(`完了: ${book.title}（${book.charCount} 文字${zeroHint}${pageErrs ? ` / 頁エラー${pageErrs}` : ""}）`);
           renderShelf();
         }
         return { ok: true, skipped: false };
       } catch (e) {
         book.errMsg = `例外: ${e?.message || e}`;
+        console.error(`[文殿] 索引化例外 ${book.title}:`, e);
         setStatus(`${prefix}索引化エラー (${book.title}): ${book.errMsg}`);
         if (!silentRender) renderShelf();
         return { ok: false, reason: "error" };
@@ -491,7 +539,6 @@
         if (shouldDestroy && tempDoc) {
           try { await tempDoc.destroy(); } catch {}
         }
-        state.indexing = false;
       }
     }
 
