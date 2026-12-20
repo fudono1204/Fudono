@@ -57,4 +57,344 @@
     .result-meta { font-size: 0.8rem; color: var(--accent); margin-bottom: 4px; font-weight: 600; }
     .result-snippet { font-size: 0.88rem; line-height: 1.55; }
     .result-snippet mark { background: rgba(207,160,91,0.35); color: #fff6e0; padding: 0 2px; }
-    .shelf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1
+    .shelf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 20px; }
+    .book-card { background: var(--panel-bg); border: 1px solid var(--panel-border); border-radius: 8px; overflow: hidden; cursor: pointer; display: flex; flex-direction: column; }
+    .book-cover { aspect-ratio: 3/4; background: #2c2822; display: flex; align-items: center; justify-content: center; overflow: hidden; border-bottom: 1px solid var(--panel-border); color: var(--text-muted); font-size: 0.85rem; }
+    .book-cover canvas { width: 100%; height: 100%; object-fit: cover; }
+    .book-meta { padding: 12px; }
+    .book-title { font-size: 0.95rem; line-height: 1.4; margin: 0 0 6px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .book-sub { font-size: 0.75rem; color: var(--text-muted); font-family: -apple-system, sans-serif; }
+    .empty-state { text-align: center; padding: 60px 20px; background: var(--panel-bg); border: 1px dashed var(--panel-border); border-radius: 12px; color: var(--text-muted); }
+    #viewer-screen { display: none; position: fixed; inset: 0; z-index: 50; background: #141311; flex-direction: column; }
+    #viewer-screen.active { display: flex; }
+    .viewer-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 10px 16px; background: rgba(24,22,19,0.96); border-bottom: 1px solid var(--panel-border); }
+    .viewer-title { font-size: 1rem; margin: 0; max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .viewer-controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .viewer-findbar { display: none; align-items: center; gap: 8px; padding: 8px 16px; background: rgba(32,29,25,0.98); border-bottom: 1px solid var(--panel-border); font-family: -apple-system, sans-serif; }
+    .viewer-findbar.active { display: flex; }
+    .viewer-findbar input { flex: 1; max-width: 280px; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--panel-border); background: rgba(0,0,0,0.35); color: var(--text-main); }
+    .viewer-stage { flex: 1; overflow: auto; display: flex; align-items: center; justify-content: center; padding: 16px; gap: 6px; -webkit-overflow-scrolling: touch; }
+    .viewer-stage canvas { background: #fff; box-shadow: 0 8px 28px rgba(0,0,0,0.65); max-height: 100%; width: auto; height: auto; }
+    .viewer-footer { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 10px 16px; background: rgba(24,22,19,0.96); border-top: 1px solid var(--panel-border); font-family: -apple-system, sans-serif; }
+    .viewer-footer input[type="range"] { width: min(320px, 45vw); accent-color: var(--accent); }
+    .page-indicator { font-size: 0.85rem; color: var(--text-muted); min-width: 84px; text-align: center; }
+    .modal-backdrop { display: none; position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,0.65); align-items: center; justify-content: center; padding: 16px; }
+    .modal-backdrop.active { display: flex; }
+    .modal { width: 100%; max-width: 500px; background: #23201c; border: 1px solid var(--panel-border); border-radius: 12px; padding: 20px; font-family: -apple-system, sans-serif; max-height: 90vh; overflow-y: auto; }
+    .setting-group { margin-bottom: 18px; }
+    .setting-group label { display: block; font-size: 0.85rem; color: var(--text-muted); margin-bottom: 8px; }
+    .setting-group input[type="text"] { width: 100%; padding: 9px 12px; border-radius: 6px; border: 1px solid var(--panel-border); background: rgba(0,0,0,0.35); color: var(--text-main); margin-bottom: 8px; }
+    .preset-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .preset-btn { padding: 10px 6px; font-size: 0.8rem; justify-content: center; }
+    .range-row { display: flex; align-items: center; gap: 10px; }
+    .range-row input[type="range"] { flex: 1; accent-color: var(--accent); }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+    input[type="file"].hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div id="bg-layer"></div>
+  <div id="bg-overlay"></div>
+  <header>
+    <div class="brand" id="go-home"><h1>文殿</h1><span>デジタル書庫</span></div>
+    <div class="header-actions">
+      <button id="drive-connect" class="primary">再同期</button>
+      <label class="btn-label" for="pdf-upload">＋ 一時PDF</label>
+      <input type="file" id="pdf-upload" class="hidden" accept="application/pdf" multiple />
+      <button id="open-settings">⚙ 設定</button>
+    </div>
+  </header>
+  <main id="shelf-screen">
+    <div class="toolbar">
+      <div class="search-box">
+        <select id="search-mode"><option value="fulltext">全文検索</option><option value="title">書名のみ</option></select>
+        <input type="text" id="search-input" placeholder="キーワードを入力..." />
+        <button id="search-run" class="primary">検索</button>
+        <button id="search-clear">クリア</button>
+      </div>
+      <div style="font-size: 0.82rem; color: var(--text-muted); font-family: -apple-system, sans-serif;" id="book-count">蔵書 0 冊</div>
+    </div>
+    <div class="status-line" id="status-line"></div>
+    <section id="search-results">
+      <div class="results-header"><span id="results-summary">検索結果</span><button id="close-results">閉じる</button></div>
+      <div id="results-list"></div>
+    </section>
+    <div id="shelf-grid" class="shelf-grid"></div>
+    <div id="empty-state" class="empty-state">
+      <h2>書架は空です</h2>
+      <p style="font-family: -apple-system, sans-serif; font-size: 0.9rem; line-height: 1.7;">「再同期」でGoogleドライブから読み込むか、「＋ 一時PDF」から選択してください。</p>
+    </div>
+  </main>
+  <section id="viewer-screen">
+    <div class="viewer-header">
+      <div style="display:flex;align-items:center;gap:10px;"><button id="close-viewer">← 書架へ</button><h2 class="viewer-title" id="viewer-title">書名</h2></div>
+      <div class="viewer-controls">
+        <button id="toggle-findbar">🔍 本内検索</button><button id="toggle-spread">見開き</button><button id="toggle-dir">右開き</button>
+        <button id="zoom-out">−</button><span id="zoom-level" style="font-size:0.82rem;min-width:44px;text-align:center;">100%</span><button id="zoom-in">＋</button>
+      </div>
+    </div>
+    <div class="viewer-findbar" id="viewer-findbar"><input type="text" id="find-input" placeholder="この本の中を検索..." /><button id="find-next" class="primary">次へ</button><span id="find-status" style="font-size:0.82rem;color:var(--text-muted);"></span></div>
+    <div class="viewer-stage"><canvas id="canvas-left"></canvas><canvas id="canvas-right"></canvas></div>
+    <div class="viewer-footer"><button id="prev-page">前へ</button><input type="range" id="page-slider" min="1" max="1" value="1" /><span class="page-indicator" id="page-indicator">1 / 1</span><button id="next-page">次へ</button></div>
+  </section>
+  <div class="modal-backdrop" id="settings-modal">
+    <div class="modal">
+      <h2>文殿の設定</h2>
+      <div class="setting-group">
+        <label>Googleドライブ連携</label>
+        <input type="text" id="drive-client-id" placeholder="OAuth クライアント ID" />
+        <input type="text" id="drive-folder-id" placeholder="対象フォルダ ID（任意）" />
+        <button id="save-drive-config" class="primary">ドライブ設定を保存</button>
+        <button id="clear-cache">キャッシュ削除</button>
+      </div>
+      <div class="setting-group">
+        <label>背景画像</label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;"><label class="btn-label primary" for="bg-upload">画像を選ぶ</label><input type="file" id="bg-upload" class="hidden" accept="image/*" /><button id="bg-clear">解除</button></div>
+      </div>
+      <div class="setting-group"><label>プリセット背景</label><div class="preset-grid"><button class="preset-btn" data-bg="#1f1d1a">墨</button><button class="preset-btn" data-bg="#2c241b">古書・茶</button><button class="preset-btn" data-bg="#1b2420">深緑</button></div></div>
+      <div class="setting-group"><label>背景の暗さ</label><div class="range-row"><input type="range" id="overlay-range" min="0" max="0.9" step="0.05" value="0.55" /><span id="overlay-val">55%</span></div></div>
+      <div class="setting-group"><label>背景のぼかし</label><div class="range-row"><input type="range" id="blur-range" min="0" max="16" step="1" value="0" /><span id="blur-val">0px</span></div></div>
+      <div class="modal-actions"><button id="close-settings" class="primary">閉じる</button></div>
+    </div>
+  </div>
+  <script>
+    const CONFIG = { defaultSpreadMode: true, defaultRightToLeft: true, googleDrive: { clientId: "", folderId: "", scope: "https://www.googleapis.com/auth/drive.readonly" } };
+    pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+    const state = { books: [], accessToken: null, tokenExpiresAt: 0, tokenClient: null, currentBook: null, currentPage: 1, spreadMode: true, rightToLeft: true, zoom: 1.0, renderTaskId: 0 };
+    const $ = (id) => document.getElementById(id);
+
+    function openDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open("fumidono_v2", 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains("books")) db.createObjectStore("books", { keyPath: "id" });
+          if (!db.objectStoreNames.contains("texts")) db.createObjectStore("texts", { keyPath: "cacheKey" });
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+    async function dbGet(store, key) {
+      try { const db = await openDB(); return await new Promise((r) => { const q = db.transaction(store, "readonly").objectStore(store).get(key); q.onsuccess = () => r(q.result || null); q.onerror = () => r(null); }); } catch { return null; }
+    }
+    async function dbPut(store, val) {
+      try { const db = await openDB(); db.transaction(store, "readwrite").objectStore(store).put(val); } catch {}
+    }
+    async function dbAll(store) {
+      try { const db = await openDB(); return await new Promise((r) => { const q = db.transaction(store, "readonly").objectStore(store).getAll(); q.onsuccess = () => r(q.result || []); q.onerror = () => r([]); }); } catch { return []; }
+    }
+    async function dbClearAll() {
+      try { const db = await openDB(); db.transaction(["books", "texts"], "readwrite").objectStore("books").clear(); db.transaction(["books", "texts"], "readwrite").objectStore("texts").clear(); } catch {}
+    }
+
+    function loadSettings() {
+      CONFIG.googleDrive.clientId = localStorage.getItem("fumidono_drive_client_id") || "";
+      CONFIG.googleDrive.folderId = localStorage.getItem("fumidono_drive_folder_id") || "";
+      $("drive-client-id").value = CONFIG.googleDrive.clientId;
+      $("drive-folder-id").value = CONFIG.googleDrive.folderId;
+      const savedToken = localStorage.getItem("fumidono_drive_token");
+      const savedExp = Number(localStorage.getItem("fumidono_drive_token_exp") || 0);
+      if (savedToken && Date.now() < savedExp - 60000) { state.accessToken = savedToken; state.tokenExpiresAt = savedExp; }
+      const bg = localStorage.getItem("fumidono_bg_image"), col = localStorage.getItem("fumidono_bg_color");
+      const ov = localStorage.getItem("fumidono_overlay"), bl = localStorage.getItem("fumidono_blur");
+      if (col) document.documentElement.style.setProperty("--bg-color", col);
+      if (bg) $("bg-layer").style.backgroundImage = `url(${bg})`;
+      if (ov !== null) { document.documentElement.style.setProperty("--overlay-opacity", ov); $("overlay-range").value = ov; $("overlay-val").textContent = `${Math.round(ov * 100)}%`; }
+      if (bl !== null) { document.documentElement.style.setProperty("--bg-blur", `${bl}px`); $("blur-range").value = bl; $("blur-val").textContent = `${bl}px`; }
+    }
+
+    $("save-drive-config").onclick = () => {
+      CONFIG.googleDrive.clientId = $("drive-client-id").value.trim();
+      CONFIG.googleDrive.folderId = $("drive-folder-id").value.trim();
+      localStorage.setItem("fumidono_drive_client_id", CONFIG.googleDrive.clientId);
+      localStorage.setItem("fumidono_drive_folder_id", CONFIG.googleDrive.folderId);
+      alert("設定を保存しました。");
+    };
+    $("clear-cache").onclick = async () => { await dbClearAll(); state.books = []; renderShelf(); alert("キャッシュを削除しました。"); };
+    $("open-settings").onclick = () => $("settings-modal").classList.add("active");
+    $("close-settings").onclick = () => $("settings-modal").classList.remove("active");
+    $("bg-upload").onchange = (e) => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { $("bg-layer").style.backgroundImage = `url(${r.result})`; try { localStorage.setItem("fumidono_bg_image", r.result); } catch {} }; r.readAsDataURL(f); };
+    $("bg-clear").onclick = () => { $("bg-layer").style.backgroundImage = "none"; localStorage.removeItem("fumidono_bg_image"); };
+    document.querySelectorAll(".preset-btn").forEach((b) => b.onclick = () => { document.documentElement.style.setProperty("--bg-color", b.dataset.bg); localStorage.setItem("fumidono_bg_color", b.dataset.bg); });
+    $("overlay-range").oninput = () => { const v = $("overlay-range").value; document.documentElement.style.setProperty("--overlay-opacity", v); $("overlay-val").textContent = `${Math.round(v * 100)}%`; localStorage.setItem("fumidono_overlay", v); };
+    $("blur-range").oninput = () => { const v = $("blur-range").value; document.documentElement.style.setProperty("--bg-blur", `${v}px`); $("blur-val").textContent = `${v}px`; localStorage.setItem("fumidono_blur", v); };
+
+    async function registerBook(meta, persist = true) {
+      const pdfDoc = await pdfjsLib.getDocument({ data: meta.buffer.slice(0) }).promise;
+      const cacheKey = `${meta.source}:${meta.id}:${meta.modifiedTime}`;
+      const cached = await dbGet("texts", cacheKey);
+      const book = { ...meta, numPages: pdfDoc.numPages, pdfDoc, pagesText: cached ? cached.pagesText : null, indexed: !!cached };
+      state.books = state.books.filter((b) => b.id !== meta.id);
+      state.books.unshift(book);
+      if (persist && meta.source === "drive") await dbPut("books", { id: meta.id, title: meta.title, source: meta.source, modifiedTime: meta.modifiedTime, sizeBytes: meta.sizeBytes, buffer: meta.buffer });
+    }
+
+    function connectDrive(interactive = true) {
+      if (!CONFIG.googleDrive.clientId) return;
+      if (!window.google?.accounts?.oauth2) return;
+      state.tokenClient = google.accounts.oauth2.initTokenClient({
+        client_id: CONFIG.googleDrive.clientId, scope: CONFIG.googleDrive.scope,
+        callback: async (resp) => {
+          if (resp.error) { if (interactive) alert("認証失敗: " + resp.error); return; }
+          state.accessToken = resp.access_token;
+          state.tokenExpiresAt = Date.now() + (Number(resp.expires_in || 3600) * 1000);
+          localStorage.setItem("fumidono_drive_token", state.accessToken);
+          localStorage.setItem("fumidono_drive_token_exp", String(state.tokenExpiresAt));
+          await syncDriveFiles();
+        }
+      });
+      state.tokenClient.requestAccessToken({ prompt: interactive ? "consent" : "none" });
+    }
+
+    $("drive-connect").onclick = () => {
+      if (!CONFIG.googleDrive.clientId) { $("settings-modal").classList.add("active"); return; }
+      if (state.accessToken && Date.now() < state.tokenExpiresAt - 60000) syncDriveFiles();
+      else connectDrive(true);
+    };
+
+    async function syncDriveFiles() {
+      $("status-line").textContent = "Googleドライブと同期中...";
+      const q = ["mimeType = 'application/pdf'", "trashed = false"];
+      if (CONFIG.googleDrive.folderId) q.push(`'${CONFIG.googleDrive.folderId}' in parents`);
+      const url = new URL("https://www.googleapis.com/drive/v3/files");
+      url.searchParams.set("q", q.join(" and "));
+      url.searchParams.set("fields", "files(id,name,size,modifiedTime)");
+      url.searchParams.set("pageSize", "100");
+      const res = await fetch(url, { headers: { Authorization: `Bearer ${state.accessToken}` } });
+      if (!res.ok) { $("status-line").textContent = "同期に失敗しました（再同期を押してください）。"; return; }
+      const files = (await res.json()).files || [];
+      for (const f of files) {
+        if (state.books.some((b) => b.id === f.id && b.modifiedTime === f.modifiedTime)) continue;
+        $("status-line").textContent = `取得中：${f.name}`;
+        const dl = await fetch(`https://www.googleapis.com/drive/v3/files/${f.id}?alt=media`, { headers: { Authorization: `Bearer ${state.accessToken}` } });
+        if (!dl.ok) continue;
+        const buffer = await dl.arrayBuffer();
+        await registerBook({ id: f.id, title: f.name.replace(/\.pdf$/i, ""), source: "drive", modifiedTime: f.modifiedTime || "0", sizeBytes: Number(f.size || buffer.byteLength), buffer }, true);
+      }
+      $("status-line").textContent = `同期完了（${files.length} 件・保存済み）`;
+      renderShelf();
+    }
+
+    $("pdf-upload").onchange = async (e) => {
+      for (const f of Array.from(e.target.files || [])) {
+        await registerBook({ id: "local:" + f.name + ":" + f.size, title: f.name.replace(/\.pdf$/i, ""), source: "local", modifiedTime: String(f.lastModified || 0), sizeBytes: f.size, buffer: await f.arrayBuffer() }, false);
+      }
+      $("pdf-upload").value = "";
+      renderShelf();
+    };
+
+    const norm = (s) => (s || "").normalize("NFKC").toLowerCase();
+    async function extractBookText(book) {
+      if (book.indexed && Array.isArray(book.pagesText)) return book.pagesText;
+      const texts = [];
+      for (let p = 1; p <= book.numPages; p++) {
+        try {
+          const page = await book.pdfDoc.getPage(p);
+          const c = await page.getTextContent();
+          let out = "";
+          for (const it of c.items) { out += it.str || ""; if (it.hasEOL) out += "\n"; }
+          texts.push(out.replace(/[ \t]+/g, " ").trim());
+        } catch { texts.push(""); }
+      }
+      book.pagesText = texts; book.indexed = true;
+      await dbPut("texts", { cacheKey: `${book.source}:${book.id}:${book.modifiedTime}`, pagesText: texts });
+      return texts;
+    }
+    const esc = (s) => s.replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+    function snippet(raw, q) {
+      const i = norm(raw).indexOf(norm(q));
+      if (i === -1) return esc(raw.slice(0, 90));
+      const s = Math.max(0, i - 36), e = Math.min(raw.length, i + q.length + 54);
+      return `${s > 0 ? "…" : ""}${esc(raw.slice(s, i))}<mark>${esc(raw.slice(i, i + q.length))}</mark>${esc(raw.slice(i + q.length, e))}${e < raw.length ? "…" : ""}`;
+    }
+
+    async function runSearch() {
+      const q = $("search-input").value.trim();
+      if (!q) { $("search-results").classList.remove("active"); renderShelf(); return; }
+      if ($("search-mode").value === "title") { $("search-results").classList.remove("active"); renderShelf(q); return; }
+      $("search-results").classList.add("active"); $("results-list").innerHTML = ""; $("results-summary").textContent = "検索中...";
+      const hits = [];
+      for (const b of state.books) {
+        const texts = await extractBookText(b);
+        texts.forEach((t, i) => { if (norm(t).includes(norm(q))) hits.push({ b, p: i + 1, t }); });
+      }
+      $("results-summary").textContent = `「${q}」の一致：${hits.length} ページ`;
+      hits.slice(0, 100).forEach((h) => {
+        const d = document.createElement("div"); d.className = "result-item";
+        d.innerHTML = `<div class="result-meta">${esc(h.b.title)} — ${h.p} ページ</div><div class="result-snippet">${snippet(h.t, q)}</div>`;
+        d.onclick = () => openViewer(h.b, h.p);
+        $("results-list").appendChild(d);
+      });
+    }
+    $("search-run").onclick = runSearch;
+    $("search-input").onkeydown = (e) => { if (e.key === "Enter") runSearch(); };
+    $("search-clear").onclick = () => { $("search-input").value = ""; $("search-results").classList.remove("active"); renderShelf(); };
+    $("close-results").onclick = () => $("search-results").classList.remove("active");
+
+    async function renderShelf(filter = "") {
+      const q = norm(filter.trim()), list = state.books.filter((b) => norm(b.title).includes(q));
+      $("book-count").textContent = `蔵書 ${list.length} 冊`; $("shelf-grid").innerHTML = "";
+      $("empty-state").style.display = state.books.length ? "none" : "block";
+      for (const b of list) {
+        const card = document.createElement("div"); card.className = "book-card";
+        card.innerHTML = `<div class="book-cover"><span>読込中...</span></div><div class="book-meta"><h3 class="book-title"></h3><div class="book-sub">${b.numPages} ページ / ${((b.sizeBytes||0)/1024/1024).toFixed(1)} MB</div></div>`;
+        card.querySelector(".book-title").textContent = b.title;
+        card.onclick = () => openViewer(b, 1);
+        $("shelf-grid").appendChild(card);
+        try {
+          const page = await b.pdfDoc.getPage(1), vp = page.getViewport({ scale: 0.45 });
+          const canvas = document.createElement("canvas"); canvas.width = vp.width; canvas.height = vp.height;
+          await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+          card.querySelector(".book-cover").innerHTML = ""; card.querySelector(".book-cover").appendChild(canvas);
+        } catch {}
+      }
+    }
+
+    function openViewer(book, p = 1) { state.currentBook = book; state.currentPage = p; state.zoom = 1.0; $("viewer-title").textContent = book.title; $("page-slider").max = book.numPages; $("viewer-screen").classList.add("active"); renderCurrentPages(); }
+    $("close-viewer").onclick = () => { $("viewer-screen").classList.remove("active"); $("viewer-findbar").classList.remove("active"); };
+    $("toggle-findbar").onclick = () => $("viewer-findbar").classList.toggle("active");
+    $("find-next").onclick = async () => {
+      const q = norm($("find-input").value.trim()); if (!q || !state.currentBook) return;
+      const texts = await extractBookText(state.currentBook), ms = [];
+      texts.forEach((t, i) => { if (norm(t).includes(q)) ms.push(i + 1); });
+      if (!ms.length) { $("find-status").textContent = "見つかりません"; return; }
+      const idx = ms.findIndex((x) => x > state.currentPage);
+      state.currentPage = ms[idx !== -1 ? idx : 0];
+      $("find-status").textContent = `${(idx !== -1 ? idx : 0) + 1} / ${ms.length}`;
+      renderCurrentPages();
+    };
+    $("toggle-spread").onclick = () => { state.spreadMode = !state.spreadMode; $("toggle-spread").textContent = state.spreadMode ? "見開き" : "単ページ"; renderCurrentPages(); };
+    $("toggle-dir").onclick = () => { state.rightToLeft = !state.rightToLeft; $("toggle-dir").textContent = state.rightToLeft ? "右開き" : "左開き"; renderCurrentPages(); };
+    $("zoom-in").onclick = () => { state.zoom = Math.min(2.5, +(state.zoom + 0.2).toFixed(2)); $("zoom-level").textContent = `${Math.round(state.zoom * 100)}%`; renderCurrentPages(); };
+    $("zoom-out").onclick = () => { state.zoom = Math.max(0.5, +(state.zoom - 0.2).toFixed(2)); $("zoom-level").textContent = `${Math.round(state.zoom * 100)}%`; renderCurrentPages(); };
+    $("prev-page").onclick = () => { state.currentPage = Math.max(1, state.currentPage - (state.spreadMode ? 2 : 1)); renderCurrentPages(); };
+    $("next-page").onclick = () => { state.currentPage = Math.min(state.currentBook.numPages, state.currentPage + (state.spreadMode ? 2 : 1)); renderCurrentPages(); };
+    $("page-slider").oninput = () => { state.currentPage = Number($("page-slider").value); renderCurrentPages(); };
+
+    async function renderPageToCanvas(p, canvas) {
+      if (!state.currentBook || p < 1 || p > state.currentBook.numPages) { canvas.style.display = "none"; return; }
+      const page = await state.currentBook.pdfDoc.getPage(p), vp = page.getViewport({ scale: 1.2 * state.zoom * Math.min(devicePixelRatio || 1, 2) });
+      canvas.width = vp.width; canvas.height = vp.height; canvas.style.display = "block"; canvas.style.maxWidth = state.spreadMode ? "48%" : "96%";
+      await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+    }
+    async function renderCurrentPages() {
+      const id = ++state.renderTaskId, p1 = state.currentPage, p2 = state.spreadMode && p1 + 1 <= state.currentBook.numPages ? p1 + 1 : null;
+      $("page-slider").value = p1; $("page-indicator").textContent = p2 ? `${p1}-${p2} / ${state.currentBook.numPages}` : `${p1} / ${state.currentBook.numPages}`;
+      if (!state.spreadMode) { $("canvas-right").style.display = "none"; await renderPageToCanvas(p1, $("canvas-left")); }
+      else if (state.rightToLeft) { await renderPageToCanvas(p2, $("canvas-left")); if (id === state.renderTaskId) await renderPageToCanvas(p1, $("canvas-right")); }
+      else { await renderPageToCanvas(p1, $("canvas-left")); if (id === state.renderTaskId) await renderPageToCanvas(p2, $("canvas-right")); }
+    }
+
+    (async () => {
+      loadSettings();
+      const savedBooks = await dbAll("books");
+      for (const b of savedBooks) await registerBook(b, false);
+      renderShelf();
+      if (CONFIG.googleDrive.clientId && state.accessToken && Date.now() < state.tokenExpiresAt - 60000) {
+        syncDriveFiles();
+      }
+    })();
+  </script>
+</body>
+</html>
