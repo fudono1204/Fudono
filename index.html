@@ -8,7 +8,7 @@
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <style>
     :root {
-      --bg-color: #1f1d1a; --panel-bg: rgba(28, 26, 23, 0.86); --panel-border: rgba(212, 195, 163, 0.25);
+      --bg-color: #1f1d1a; --panel-bg: rgba(28, 26, 23, 0.88); --panel-border: rgba(212, 195, 163, 0.25);
       --text-main: #f3ede2; --text-muted: #b8ae9c; --accent: #b88b4a; --accent-hover: #cfa05b;
       --overlay-opacity: 0.55; --bg-blur: 0px;
     }
@@ -36,7 +36,8 @@
     }
     select { background: #23201c; padding: 8px 10px; }
     button.primary, .btn-label.primary { background: var(--accent); border-color: var(--accent); color: #1a1610; font-weight: 600; }
-    button:disabled { opacity: 0.4; cursor: default; }
+    button.mini { padding: 5px 9px; font-size: 0.75rem; }
+    button:disabled { opacity: 0.45; cursor: default; }
     main { max-width: 1200px; margin: 0 auto; padding: 24px 20px 60px; }
     .toolbar {
       display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
@@ -48,22 +49,24 @@
       flex: 1; min-width: 160px; padding: 9px 12px; border-radius: 6px;
       border: 1px solid var(--panel-border); background: rgba(0,0,0,0.35); color: var(--text-main);
     }
-    .status-line { font-size: 0.8rem; color: var(--text-muted); font-family: -apple-system, sans-serif; margin-bottom: 14px; min-height: 1.2em; }
+    .status-line { font-size: 0.82rem; color: var(--text-muted); font-family: -apple-system, sans-serif; margin-bottom: 14px; min-height: 1.2em; }
     #search-results { display: none; margin-bottom: 24px; background: var(--panel-bg); border: 1px solid var(--panel-border); border-radius: 10px; overflow: hidden; font-family: -apple-system, sans-serif; }
     #search-results.active { display: block; }
-    .results-header { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--panel-border); font-size: 0.88rem; color: var(--text-muted); }
+    .results-header { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--panel-border); font-size: 0.88rem; color: var(--text-muted); gap: 8px; flex-wrap: wrap; }
     .result-item { padding: 12px 16px; border-bottom: 1px solid rgba(212,195,163,0.12); cursor: pointer; }
     .result-item:hover { background: rgba(184,139,74,0.14); }
     .result-meta { font-size: 0.8rem; color: var(--accent); margin-bottom: 4px; font-weight: 600; }
     .result-snippet { font-size: 0.88rem; line-height: 1.55; }
     .result-snippet mark { background: rgba(207,160,91,0.35); color: #fff6e0; padding: 0 2px; }
-    .shelf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 20px; }
-    .book-card { background: var(--panel-bg); border: 1px solid var(--panel-border); border-radius: 8px; overflow: hidden; cursor: pointer; display: flex; flex-direction: column; }
-    .book-cover { aspect-ratio: 3/4; background: #2c2822; display: flex; align-items: center; justify-content: center; overflow: hidden; border-bottom: 1px solid var(--panel-border); color: var(--text-muted); font-size: 0.85rem; }
-    .book-cover canvas { width: 100%; height: 100%; object-fit: cover; }
-    .book-meta { padding: 12px; }
-    .book-title { font-size: 0.95rem; line-height: 1.4; margin: 0 0 6px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .shelf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 20px; }
+    .book-card { background: var(--panel-bg); border: 1px solid var(--panel-border); border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; }
+    .book-cover { aspect-ratio: 3/4; background: #2c2822; display: flex; align-items: center; justify-content: center; overflow: hidden; border-bottom: 1px solid var(--panel-border); color: var(--text-muted); font-size: 0.85rem; cursor: pointer; }
+    .book-meta { padding: 12px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+    .book-title { font-size: 0.95rem; line-height: 1.4; margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
     .book-sub { font-size: 0.75rem; color: var(--text-muted); font-family: -apple-system, sans-serif; }
+    .book-actions { display: flex; gap: 6px; align-items: center; justify-content: space-between; margin-top: auto; }
+    .badge { font-size: 0.72rem; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--panel-border); color: var(--text-muted); font-family: -apple-system, sans-serif; }
+    .badge.ok { border-color: rgba(184,139,74,0.7); color: #f0d098; }
     .empty-state { text-align: center; padding: 60px 20px; background: var(--panel-bg); border: 1px dashed var(--panel-border); border-radius: 12px; color: var(--text-muted); }
     #viewer-screen { display: none; position: fixed; inset: 0; z-index: 50; background: #141311; flex-direction: column; }
     #viewer-screen.active { display: flex; }
@@ -145,7 +148,7 @@
         <input type="text" id="drive-client-id" placeholder="OAuth クライアント ID" />
         <input type="text" id="drive-folder-id" placeholder="対象フォルダ ID（任意）" />
         <button id="save-drive-config" class="primary">ドライブ設定を保存</button>
-        <button id="clear-cache">保存済み書架・キャッシュ削除</button>
+        <button id="clear-cache">書架・検索キャッシュ削除</button>
       </div>
       <div class="setting-group">
         <label>背景画像</label>
@@ -160,12 +163,12 @@
   <script>
     const CONFIG = { googleDrive: { clientId: "", folderId: "", scope: "https://www.googleapis.com/auth/drive.readonly" } };
     pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-    const state = { books: [], accessToken: null, tokenExpiresAt: 0, tokenClient: null, currentBook: null, currentPage: 1, spreadMode: true, rightToLeft: true, zoom: 1.0, renderTaskId: 0, syncing: false };
+    const state = { books: [], accessToken: null, tokenExpiresAt: 0, tokenClient: null, currentBook: null, currentPage: 1, spreadMode: true, rightToLeft: true, zoom: 1.0, renderTaskId: 0, syncing: false, indexing: false };
     const $ = (id) => document.getElementById(id);
 
     function openDB() {
       return new Promise((resolve, reject) => {
-        const req = indexedDB.open("fumidono_shelf_v4", 1);
+        const req = indexedDB.open("fumidono_shelf_v5", 1);
         req.onupgradeneeded = () => {
           const db = req.result;
           if (!db.objectStoreNames.contains("shelf")) db.createObjectStore("shelf", { keyPath: "id" });
@@ -182,7 +185,7 @@
       try { const db = await openDB(); return await new Promise((r) => { const q = db.transaction(store, "readonly").objectStore(store).getAll(); q.onsuccess = () => r(q.result || []); q.onerror = () => r([]); }); } catch { return []; }
     }
     async function dbGetText(cacheKey) {
-      try { const db = await openDB(); return await new Promise((r) => { const q = db.transaction("texts", "readonly").objectStore("texts").get(cacheKey); q.onsuccess = () => r(q.result?.pagesText || null); q.onerror = () => r(null); }); } catch { return null; }
+      try { const db = await openDB(); return await new Promise((r) => { const q = db.transaction("texts", "readonly").objectStore("texts").get(cacheKey); q.onsuccess = () => r(q.result || null); q.onerror = () => r(null); }); } catch { return null; }
     }
     async function dbClearAll() {
       try { const db = await openDB(); const tx = db.transaction(["shelf", "texts"], "readwrite"); tx.objectStore("shelf").clear(); tx.objectStore("texts").clear(); } catch {}
@@ -211,7 +214,7 @@
       localStorage.setItem("fumidono_drive_folder_id", CONFIG.googleDrive.folderId);
       alert("設定を保存しました。");
     };
-    $("clear-cache").onclick = async () => { await dbClearAll(); state.books = []; renderShelfMetaOnly(); alert("削除しました。"); };
+    $("clear-cache").onclick = async () => { await dbClearAll(); state.books = []; renderShelf(); alert("削除しました。"); };
     $("open-settings").onclick = () => $("settings-modal").classList.add("active");
     $("close-settings").onclick = () => $("settings-modal").classList.remove("active");
     $("bg-upload").onchange = (e) => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { $("bg-layer").style.backgroundImage = `url(${r.result})`; try { localStorage.setItem("fumidono_bg_image", r.result); } catch {} }; r.readAsDataURL(f); };
@@ -260,15 +263,25 @@
           return;
         }
         const files = (await res.json()).files || [];
-        const metas = files.map((f) => ({
-          id: f.id, title: f.name.replace(/\.pdf$/i, ""), source: "drive",
-          modifiedTime: f.modifiedTime || "0", sizeBytes: Number(f.size || 0),
-          pdfDoc: null, numPages: 0, pagesText: null, indexed: false
-        }));
-        for (const m of metas) await dbPut("shelf", m);
+        const metas = [];
+        for (const f of files) {
+          const m = {
+            id: f.id, title: f.name.replace(/\.pdf$/i, ""), source: "drive",
+            modifiedTime: f.modifiedTime || "0", sizeBytes: Number(f.size || 0),
+            pdfDoc: null, buffer: null, numPages: 0, pagesText: null, indexed: false, charCount: 0
+          };
+          const cached = await dbGetText(`${m.source}:${m.id}:${m.modifiedTime}`);
+          if (cached && Array.isArray(cached.pagesText)) {
+            m.pagesText = cached.pagesText;
+            m.indexed = true;
+            m.charCount = cached.pagesText.reduce((sum, t) => sum + (t ? t.length : 0), 0);
+          }
+          await dbPut("shelf", { id: m.id, title: m.title, source: m.source, modifiedTime: m.modifiedTime, sizeBytes: m.sizeBytes });
+          metas.push(m);
+        }
         state.books = metas;
-        await renderShelfMetaOnly();
-        $("status-line").textContent = `書架を保存しました（${metas.length} 冊・開いた本から順に全文検索へ反映）`;
+        renderShelf();
+        $("status-line").textContent = `書架を保存しました（${metas.length} 冊）。全文検索したい本の「索引化」を押してください。`;
       } finally {
         state.syncing = false;
       }
@@ -276,6 +289,11 @@
 
     async function ensurePdfLoaded(book) {
       if (book.pdfDoc) return book.pdfDoc;
+      if (book.buffer) {
+        book.pdfDoc = await pdfjsLib.getDocument({ data: book.buffer.slice(0) }).promise;
+        book.numPages = book.pdfDoc.numPages;
+        return book.pdfDoc;
+      }
       if (book.source === "drive") {
         if (!state.accessToken || Date.now() >= state.tokenExpiresAt - 60000) {
           connectDrive();
@@ -298,93 +316,140 @@
     $("pdf-upload").onchange = async (e) => {
       for (const f of Array.from(e.target.files || [])) {
         const buffer = await f.arrayBuffer();
-        const pdfDoc = await pdfjsLib.getDocument({ data: buffer }).promise;
-        const meta = { id: "local:" + f.name + ":" + f.size, title: f.name.replace(/\.pdf$/i, ""), source: "local", modifiedTime: String(f.lastModified || 0), sizeBytes: f.size, pdfDoc, numPages: pdfDoc.numPages, pagesText: null, indexed: false };
+        const pdfDoc = await pdfjsLib.getDocument({ data: buffer.slice(0) }).promise;
+        const meta = {
+          id: "local:" + f.name + ":" + f.size, title: f.name.replace(/\.pdf$/i, ""),
+          source: "local", modifiedTime: String(f.lastModified || 0), sizeBytes: f.size,
+          buffer, pdfDoc, numPages: pdfDoc.numPages, pagesText: null, indexed: false, charCount: 0
+        };
         state.books = state.books.filter((x) => x.id !== meta.id);
         state.books.unshift(meta);
-        await extractBookText(meta, (msg) => { $("status-line").textContent = msg; });
+        await indexBook(meta);
       }
       $("pdf-upload").value = "";
-      $("status-line").textContent = "";
-      await renderShelfMetaOnly();
+      renderShelf();
     };
 
     const norm = (s) => (s || "").normalize("NFKC").toLowerCase();
-    async function extractBookText(book, onProgress) {
-      if (book.indexed && Array.isArray(book.pagesText)) return book.pagesText;
-      const cacheKey = `${book.source}:${book.id}:${book.modifiedTime}`;
-      const cached = await dbGetText(cacheKey);
-      if (cached) { book.pagesText = cached; book.indexed = true; return cached; }
+    const compactNorm = (s) => norm(s).replace(/[\s\u3000\r\n]+/g, "");
 
+    async function indexBook(book) {
+      if (state.indexing) return;
+      state.indexing = true;
+      const cacheKey = `${book.source}:${book.id}:${book.modifiedTime}`;
       let tempDoc = null;
-      let needDestroy = false;
+      let shouldDestroy = false;
       try {
+        const cached = await dbGetText(cacheKey);
+        if (cached && Array.isArray(cached.pagesText)) {
+          book.pagesText = cached.pagesText;
+          book.indexed = true;
+          book.charCount = cached.pagesText.reduce((sum, t) => sum + (t ? t.length : 0), 0);
+          renderShelf();
+          return;
+        }
         if (book.pdfDoc) {
           tempDoc = book.pdfDoc;
+        } else if (book.buffer) {
+          tempDoc = await pdfjsLib.getDocument({ data: book.buffer.slice(0) }).promise;
+          shouldDestroy = true;
         } else if (book.source === "drive") {
-          if (!state.accessToken || Date.now() >= state.tokenExpiresAt - 60000) throw new Error("auth required");
-          if (onProgress) onProgress(`DL中: ${book.title}`);
+          if (!state.accessToken || Date.now() >= state.tokenExpiresAt - 60000) {
+            connectDrive();
+            return;
+          }
+          $("status-line").textContent = `索引化DL中：${book.title}...`;
           const dl = await fetch(`https://www.googleapis.com/drive/v3/files/${book.id}?alt=media`, {
             headers: { Authorization: `Bearer ${state.accessToken}` }
           });
-          if (!dl.ok) throw new Error("download failed");
+          if (!dl.ok) { $("status-line").textContent = `DL失敗：${book.title}`; return; }
           const buffer = await dl.arrayBuffer();
           tempDoc = await pdfjsLib.getDocument({ data: buffer }).promise;
-          needDestroy = true;
+          shouldDestroy = true;
         } else {
-          return [];
+          return;
         }
 
         const total = tempDoc.numPages;
+        book.numPages = total;
         const texts = [];
         for (let p = 1; p <= total; p++) {
           try {
             const page = await tempDoc.getPage(p);
             const c = await page.getTextContent();
             let out = "";
-            for (const it of c.items) { out += it.str || ""; if (it.hasEOL) out += "\n"; }
-            texts.push(out.replace(/[ \t]+/g, " ").trim());
-          } catch { texts.push(""); }
-          if (onProgress && (p % 10 === 0 || p === total)) onProgress(`抽出中: ${book.title} (${p}/${total})`);
+            for (const it of c.items) {
+              out += it.str || "";
+              if (it.hasEOL) out += "\n";
+            }
+            texts.push(out.trim());
+          } catch {
+            texts.push("");
+          }
+          if (p % 10 === 0 || p === total) {
+            $("status-line").textContent = `索引化中：${book.title} (${p}/${total})`;
+          }
         }
         book.pagesText = texts;
         book.indexed = true;
-        book.numPages = total;
-        await dbPut("texts", { cacheKey, pagesText: texts });
-        return texts;
+        book.charCount = texts.reduce((sum, t) => sum + (t ? t.length : 0), 0);
+        await dbPut("texts", { cacheKey, pagesText: texts, savedAt: Date.now() });
+        $("status-line").textContent = book.charCount > 0
+          ? `索引化完了：${book.title}（${book.charCount} 文字）`
+          : `索引化完了（文字層なし／画像PDFの可能性）：${book.title}`;
+        renderShelf();
       } finally {
-        if (needDestroy && tempDoc) await tempDoc.destroy();
+        if (shouldDestroy && tempDoc) {
+          try { await tempDoc.destroy(); } catch {}
+        }
+        state.indexing = false;
       }
     }
+
     const esc = (s) => s.replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
     function snippet(raw, q) {
-      const i = norm(raw).indexOf(norm(q));
-      if (i === -1) return esc(raw.slice(0, 90));
-      const s = Math.max(0, i - 36), e = Math.min(raw.length, i + q.length + 54);
-      return `${s > 0 ? "…" : ""}${esc(raw.slice(s, i))}<mark>${esc(raw.slice(i, i + q.length))}</mark>${esc(raw.slice(i + q.length, e))}${e < raw.length ? "…" : ""}`;
+      const clean = (raw || "").replace(/\s+/g, " ").trim();
+      const i = norm(clean).indexOf(norm(q));
+      if (i === -1) return esc(clean.slice(0, 90));
+      const s = Math.max(0, i - 36), e = Math.min(clean.length, i + q.length + 54);
+      return `${s > 0 ? "…" : ""}${esc(clean.slice(s, i))}<mark>${esc(clean.slice(i, i + q.length))}</mark>${esc(clean.slice(i + q.length, e))}${e < clean.length ? "…" : ""}`;
     }
 
     async function runSearch() {
       const q = $("search-input").value.trim();
-      if (!q) { $("search-results").classList.remove("active"); renderShelfMetaOnly(); return; }
-      if ($("search-mode").value === "title") { $("search-results").classList.remove("active"); renderShelfMetaOnly(q); return; }
+      if (!q) { $("search-results").classList.remove("active"); renderShelf(); return; }
+      if ($("search-mode").value === "title") { $("search-results").classList.remove("active"); renderShelf(q); return; }
+
       $("search-results").classList.add("active");
       $("results-list").innerHTML = "";
-      const qNorm = norm(q);
+      const qCompact = compactNorm(q);
       const hits = [];
-      let unindexedCount = 0;
+      let unindexed = 0;
+      let emptyTextBooks = 0;
 
       for (const b of state.books) {
         if (!b.indexed || !Array.isArray(b.pagesText)) {
           const cached = await dbGetText(`${b.source}:${b.id}:${b.modifiedTime}`);
-          if (cached) { b.pagesText = cached; b.indexed = true; }
-          else { unindexedCount++; continue; }
+          if (cached && Array.isArray(cached.pagesText)) {
+            b.pagesText = cached.pagesText;
+            b.indexed = true;
+            b.charCount = cached.pagesText.reduce((sum, t) => sum + (t ? t.length : 0), 0);
+          } else {
+            unindexed++;
+            continue;
+          }
         }
-        b.pagesText.forEach((t, i) => { if (norm(t).includes(qNorm)) hits.push({ b, p: i + 1, t }); });
+        if ((b.charCount || 0) === 0) { emptyTextBooks++; continue; }
+        b.pagesText.forEach((t, i) => {
+          if (compactNorm(t).includes(qCompact)) hits.push({ b, p: i + 1, t });
+        });
       }
-      $("results-summary").textContent =
-        `「${q}」の一致：${hits.length} ページ` +
-        (unindexedCount ? `（未インデックス ${unindexedCount} 冊は対象外・開くと反映）` : "");
+
+      const notes = [];
+      if (unindexed) notes.push(`未索引 ${unindexed} 冊`);
+      if (emptyTextBooks) notes.push(`文字なし ${emptyTextBooks} 冊`);
+      $("results-summary").textContent = `「${q}」の一致：${hits.length} ページ` + (notes.length ? `（${notes.join(" / ")}）` : "");
+
       hits.slice(0, 100).forEach((h) => {
         const d = document.createElement("div"); d.className = "result-item";
         d.innerHTML = `<div class="result-meta">${esc(h.b.title)} — ${h.p} ページ</div><div class="result-snippet">${snippet(h.t, q)}</div>`;
@@ -394,19 +459,39 @@
     }
     $("search-run").onclick = runSearch;
     $("search-input").onkeydown = (e) => { if (e.key === "Enter") runSearch(); };
-    $("search-clear").onclick = () => { $("search-input").value = ""; $("search-results").classList.remove("active"); renderShelfMetaOnly(); };
+    $("search-clear").onclick = () => { $("search-input").value = ""; $("search-results").classList.remove("active"); renderShelf(); };
     $("close-results").onclick = () => $("search-results").classList.remove("active");
 
-    async function renderShelfMetaOnly(filter = "") {
+    function renderShelf(filter = "") {
       const q = norm(filter.trim()), list = state.books.filter((b) => norm(b.title).includes(q));
-      $("book-count").textContent = `蔵書 ${list.length} 冊`; $("shelf-grid").innerHTML = "";
+      $("book-count").textContent = `蔵書 ${list.length} 冊`;
+      $("shelf-grid").innerHTML = "";
       $("empty-state").style.display = state.books.length ? "none" : "block";
+
       for (const b of list) {
         const card = document.createElement("div"); card.className = "book-card";
         const sizeLabel = b.sizeBytes ? `${(b.sizeBytes/1024/1024).toFixed(1)} MB` : "PDF";
-        card.innerHTML = `<div class="book-cover"><span>タップで開く</span></div><div class="book-meta"><h3 class="book-title"></h3><div class="book-sub">${sizeLabel}</div></div>`;
+        const badgeText = b.indexed ? (b.charCount > 0 ? `索引済 ${b.charCount}字` : "文字なし") : "未索引";
+        const badgeClass = b.indexed && b.charCount > 0 ? "badge ok" : "badge";
+        card.innerHTML = `
+          <div class="book-cover"><span>開く</span></div>
+          <div class="book-meta">
+            <h3 class="book-title"></h3>
+            <div class="book-sub">${sizeLabel}</div>
+            <div class="book-actions">
+              <span class="${badgeClass}">${badgeText}</span>
+              <button class="mini index-btn">${b.indexed ? "再索引" : "索引化"}</button>
+            </div>
+          </div>`;
         card.querySelector(".book-title").textContent = b.title;
-        card.onclick = () => openViewer(b, 1);
+        card.querySelector(".book-cover").onclick = () => openViewer(b, 1);
+        card.querySelector(".book-title").onclick = () => openViewer(b, 1);
+        const idxBtn = card.querySelector(".index-btn");
+        idxBtn.onclick = async (ev) => {
+          ev.stopPropagation();
+          if (b.indexed) { b.indexed = false; b.pagesText = null; }
+          await indexBook(b);
+        };
         $("shelf-grid").appendChild(card);
       }
     }
@@ -418,9 +503,7 @@
         $("viewer-title").textContent = book.title; $("page-slider").max = book.numPages;
         $("viewer-screen").classList.add("active");
         renderCurrentPages();
-        extractBookText(book, (msg) => { $("status-line").textContent = msg; })
-          .then(() => { if ($("status-line").textContent.startsWith("抽出中:") || $("status-line").textContent.startsWith("DL中:")) $("status-line").textContent = ""; })
-          .catch(() => {});
+        if (!book.indexed) indexBook(book).catch(() => {});
       } catch {
         $("status-line").textContent = "PDFを開くには再認証または再同期が必要です。";
       }
@@ -428,9 +511,10 @@
     $("close-viewer").onclick = () => { $("viewer-screen").classList.remove("active"); $("viewer-findbar").classList.remove("active"); };
     $("toggle-findbar").onclick = () => $("viewer-findbar").classList.toggle("active");
     $("find-next").onclick = async () => {
-      const q = norm($("find-input").value.trim()); if (!q || !state.currentBook) return;
-      const texts = await extractBookText(state.currentBook), ms = [];
-      texts.forEach((t, i) => { if (norm(t).includes(q)) ms.push(i + 1); });
+      const q = compactNorm($("find-input").value.trim()); if (!q || !state.currentBook) return;
+      if (!state.currentBook.indexed) await indexBook(state.currentBook);
+      const texts = state.currentBook.pagesText || [], ms = [];
+      texts.forEach((t, i) => { if (compactNorm(t).includes(q)) ms.push(i + 1); });
       if (!ms.length) { $("find-status").textContent = "見つかりません"; return; }
       const idx = ms.findIndex((x) => x > state.currentPage);
       state.currentPage = ms[idx !== -1 ? idx : 0];
@@ -463,14 +547,20 @@
       loadSettings();
       const savedShelf = await dbAll("shelf");
       if (savedShelf.length) {
-        state.books = savedShelf.map((m) => ({ ...m, pdfDoc: null, numPages: 0, pagesText: null, indexed: false }));
-        for (const b of state.books) {
-          const cached = await dbGetText(`${b.source}:${b.id}:${b.modifiedTime}`);
-          if (cached) { b.pagesText = cached; b.indexed = true; }
+        state.books = [];
+        for (const m of savedShelf) {
+          const book = { ...m, pdfDoc: null, buffer: null, numPages: 0, pagesText: null, indexed: false, charCount: 0 };
+          const cached = await dbGetText(`${book.source}:${book.id}:${book.modifiedTime}`);
+          if (cached && Array.isArray(cached.pagesText)) {
+            book.pagesText = cached.pagesText;
+            book.indexed = true;
+            book.charCount = cached.pagesText.reduce((sum, t) => sum + (t ? t.length : 0), 0);
+          }
+          state.books.push(book);
         }
         $("status-line").textContent = `保存済みの書架を復元しました（${state.books.length} 冊）`;
       }
-      await renderShelfMetaOnly();
+      renderShelf();
     })();
   </script>
 </body>
